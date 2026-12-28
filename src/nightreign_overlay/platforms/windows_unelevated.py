@@ -37,6 +37,18 @@ class _ProcessInfo(ctypes.Structure):
     _fields_ = [("process", w.HANDLE), ("thread", w.HANDLE), ("pid", w.DWORD), ("tid", w.DWORD)]
 
 
+_TOKEN_ASSIGN_PRIMARY = 0x0001
+_TOKEN_DUPLICATE = 0x0002
+_TOKEN_QUERY = 0x0008
+_TOKEN_ADJUST_DEFAULT = 0x0080
+_TOKEN_ADJUST_SESSIONID = 0x0100
+
+
+def _windows_error(operation: str) -> OSError:
+    code = ctypes.get_last_error()
+    return ctypes.WinError(code, f"{operation}: {ctypes.FormatError(code).strip()}")
+
+
 def _launch(executable: str, args: list[str], startup: _StartupInfo) -> tuple[int, int]:
     user = ctypes.WinDLL("user32", use_last_error=True)
     user.GetShellWindow.argtypes = []
@@ -52,6 +64,15 @@ def _launch(executable: str, args: list[str], startup: _StartupInfo) -> tuple[in
         ctypes.POINTER(w.DWORD),
     ]
     security.GetTokenInformation.restype = w.BOOL
+    security.DuplicateTokenEx.argtypes = [
+        w.HANDLE,
+        w.DWORD,
+        w.LPVOID,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.POINTER(w.HANDLE),
+    ]
+    security.DuplicateTokenEx.restype = w.BOOL
     security.CreateProcessWithTokenW.argtypes = [
         w.HANDLE,
         w.DWORD,
@@ -71,24 +92,36 @@ def _launch(executable: str, args: list[str], startup: _StartupInfo) -> tuple[in
         raise OSError("No interactive Windows shell is available")
     shell = _winapi.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     token = w.HANDLE()
+    primary_token = w.HANDLE()
     size = w.DWORD()
     info = _ProcessInfo()
     try:
-        if not security.OpenProcessToken(shell, 0x000B, ctypes.byref(token)):
-            # TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY
-            raise ctypes.WinError(ctypes.get_last_error())
+        if not security.OpenProcessToken(shell, _TOKEN_QUERY | _TOKEN_DUPLICATE, ctypes.byref(token)):
+            raise _windows_error("OpenProcessToken(shell)")
         elevated = w.DWORD()
         if not security.GetTokenInformation(
             token, 20, ctypes.byref(elevated), ctypes.sizeof(elevated), ctypes.byref(size)
         ):  # TokenElevation
-            raise ctypes.WinError(ctypes.get_last_error())
+            raise _windows_error("GetTokenInformation(TokenElevation)")
         if elevated.value:
             raise OSError("The interactive Windows shell is elevated")
+
+        # Secondary Logon needs to adjust its copy's defaults and session when creating the process.
+        access = (
+            _TOKEN_QUERY
+            | _TOKEN_DUPLICATE
+            | _TOKEN_ASSIGN_PRIMARY
+            | _TOKEN_ADJUST_DEFAULT
+            | _TOKEN_ADJUST_SESSIONID
+        )
+        if not security.DuplicateTokenEx(token, access, None, 2, 1, ctypes.byref(primary_token)):
+            # SecurityImpersonation, TokenPrimary
+            raise _windows_error("DuplicateTokenEx(shell)")
 
         cmdline = ctypes.create_unicode_buffer(subprocess.list2cmdline([executable, *args]))
         # Use the desktop user's environment, without the overlay's DPI shim.
         if not security.CreateProcessWithTokenW(
-            token,
+            primary_token,
             0,
             executable,
             cmdline,
@@ -98,8 +131,10 @@ def _launch(executable: str, args: list[str], startup: _StartupInfo) -> tuple[in
             ctypes.byref(startup),
             ctypes.byref(info),
         ):
-            raise ctypes.WinError(ctypes.get_last_error())
+            raise _windows_error("CreateProcessWithTokenW")
     finally:
+        if primary_token.value:
+            _winapi.CloseHandle(primary_token.value)
         if token.value:
             _winapi.CloseHandle(token.value)
         _winapi.CloseHandle(shell)
