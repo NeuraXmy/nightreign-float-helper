@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import struct
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -164,23 +166,23 @@ def test_only_about_button_opens_export_dialog(store, qapp, monkeypatch):
     assert opened == [page.window(), store, "exec", "delete"]
 
 
-def test_dump_checkbox_is_opt_in_and_passed_to_export(qapp, tmp_path, monkeypatch):
-    monkeypatch.setattr(diagnostic_export, "list_native_dumps", lambda _: (tmp_path / "example.dmp",))
-    calls = []
-
-    def export(directory, destination, *_args, include_native_dumps, **_kwargs):
-        calls.append(include_native_dumps)
-        return diagnostics.DiagnosticArchive(destination, 0, ())
-
-    monkeypatch.setattr(diagnostic_export, "create_diagnostic_archive", export)
+def test_export_automatically_includes_up_to_five_small_dumps(qapp, tmp_path):
     parent = QWidget()
-    for include in (False, True):
-        dialog = diagnostic_export.DiagnosticExportDialog(parent, data_directory=tmp_path)
-        assert not dialog.includeDumps.isHidden()
-        assert not dialog.includeDumps.isChecked()
-        dialog.includeDumps.setChecked(include)
-        dialog.validate()
-        _wait_for_export(qapp, dialog)
-        dialog.close()
-    assert calls == [False, True]
+    dialog = diagnostic_export.DiagnosticExportDialog(parent, data_directory=tmp_path)
+    assert not hasattr(dialog, "includeDumps")
+    native = tmp_path / "crashes" / "native"
+    native.mkdir(parents=True)
+    header = struct.pack("<4sIIIIQ", b"MDMP", 0xA793, 1, 32, 0, 0) + bytes(4)
+    dump = header + struct.pack("<III", 6, 168, 44) + bytes(168)
+    for pid in range(1, 7):
+        path = native / f"nightreign-overlay-helper.exe.{pid}.dmp"
+        path.write_bytes(dump)
+        os.utime(path, (1700000000 + pid, 1700000000 + pid))
+    dialog.yesButton.click()
+    _wait_for_export(qapp, dialog)
+    with ZipFile(dialog._result.path) as archive:
+        assert [name for name in archive.namelist() if name.endswith(".dmp")] == [
+            f"crashes/native/nightreign-overlay-helper.exe.{pid}.dmp" for pid in range(6, 1, -1)
+        ]
+    dialog.close()
     parent.close()

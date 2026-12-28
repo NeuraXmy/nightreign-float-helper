@@ -140,14 +140,12 @@ settings:
     export_success: 已导出所有设置。
     failed: 操作失败，请检查设置文件格式、内容以及文件读写权限。原有设置文件未被替换。
   diagnostic_export:
-    include_dumps: '包含 Windows 原生崩溃转储'
-    dumps_hint: '转储有助于定位故障线程，可能包含内存片段和本机路径。发送前请确认愿意共享。'
     map_issue_record: "地图识别信息已记录：{time} - {version} - 地图ID {map_id}"
     feedback_email: nroh-report@qq.com
     title: 问题反馈
     content: 填写问题描述、附加图片，并导出用于反馈的 ZIP 压缩包
     button: 反馈
-    hint: 报告包含当前设置、日志、调试图片及可用的崩溃信息，可能含本机路径或账号标识，请在发送前检查。导出后请将 ZIP 以邮件形式发送到 {email}。若无法发送 ZIP，可将后缀名改为 .txt 后再发送。如果是基米律法整合包的问题，请在下面写明你的整合包版本。
+    hint: 报告包含当前设置、日志、调试图片及最近的崩溃记录，可能含内存片段、本机路径或账号标识，请在发送前检查。导出后请将 ZIP 以邮件形式发送到 {email}。若无法发送 ZIP，可将后缀名改为 .txt 后再发送。如果是基米律法整合包的问题，请在下面写明你的整合包版本。
     description: "问题描述（可选）：发生了什么？如何复现？可以填写出现时间、游戏分辨率及相关设置。"
     attachments: 附加图片（可选）
     add_images: 添加图片

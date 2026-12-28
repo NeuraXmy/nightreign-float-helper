@@ -135,14 +135,12 @@ settings:
     export_success: 已匯出所有設定。
     failed: 操作失敗，請檢查設定檔案格式、內容及檔案讀寫權限。原有設定檔案未被取代。
   diagnostic_export:
-    include_dumps: '包含 Windows 原生當機傾印'
-    dumps_hint: '傾印有助於找出故障執行緒，可能包含記憶體片段和本機路徑。傳送前請確認願意分享。'
     map_issue_record: "地圖辨識資訊已記錄：{time} - {version} - 地圖ID {map_id}"
     feedback_email: nroh-report@qq.com
     title: 問題回報
     content: 填寫問題描述、附上圖片，並匯出回報用 ZIP 壓縮檔
     button: 回報
-    hint: 報告包含目前設定、日誌、除錯圖片及可用的當機資訊，可能含本機路徑或帳號識別碼，請在寄送前檢查。匯出後請將 ZIP 寄至 {email}；若無法傳送 ZIP，可將副檔名改為 .txt 再寄送。如果是基米律法整合包的問題，請在下方寫明你的整合包版本。
+    hint: 報告包含目前設定、日誌、除錯圖片及最近的當機記錄，可能含記憶體片段、本機路徑或帳號識別碼，請在寄送前檢查。匯出後請將 ZIP 寄至 {email}；若無法傳送 ZIP，可將副檔名改為 .txt 再寄送。如果是基米律法整合包的問題，請在下方寫明你的整合包版本。
     description: 問題描述（選填）：發生什麼事？如何重現？可填寫時間、遊戲解析度及相關設定
     attachments: 附加圖片（選填）
     add_images: 新增圖片

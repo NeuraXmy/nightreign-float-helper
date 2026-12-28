@@ -18,7 +18,7 @@ from PIL import Image
 
 from nightreign_overlay.core.crash_diagnostics import FATAL_LOG_PATTERN, read_windows_application_errors
 from nightreign_overlay.core.log import ROOT_LOGGER_NAME
-from nightreign_overlay.core.native_dumps import list_native_dumps
+from nightreign_overlay.core.native_dumps import scan_native_dumps
 from nightreign_overlay.meta import APP_ID, APP_VERSION
 
 
@@ -37,7 +37,7 @@ def create_diagnostic_archive(
     helper_directory: Path | None = None,
     *,
     settings: dict[str, Any] | None = None,
-    include_native_dumps: bool = False,
+    include_native_dumps: bool = True,
 ) -> DiagnosticArchive:
     """Export a settings snapshot, diagnostic evidence and explicitly selected images.
 
@@ -76,6 +76,7 @@ def create_diagnostic_archive(
                     raise ValueError("The archive destination would overwrite a diagnostic source file")
                 sources.append((source, source.relative_to(root).as_posix(), False))
     crashes = root / "crashes"
+    dumps = scan_native_dumps(crashes / "native")
     if not crashes.is_symlink() and crashes.resolve().is_relative_to(root):
         for source in sorted(crashes.glob(FATAL_LOG_PATTERN)):
             if source.is_symlink() or not source.is_file():
@@ -94,7 +95,7 @@ def create_diagnostic_archive(
                     raise ValueError("The archive destination would overwrite crash metadata")
                 sources.append((metadata, metadata.relative_to(root).as_posix(), False))
         if include_native_dumps:
-            for source in list_native_dumps(crashes / "native"):
+            for source in dumps.selected:
                 if source.resolve() == destination:
                     raise ValueError("The archive destination would overwrite a native dump")
                 sources.append((source, source.relative_to(root).as_posix(), False))
@@ -153,6 +154,9 @@ def create_diagnostic_archive(
                 archive.writestr(name, json.dumps(application_errors, ensure_ascii=False, indent=2))
                 included.append(name)
             for source, name, required in sources:
+                if name.startswith("crashes/native/") and not dumps.ready_to_write(source):
+                    skipped.append(name)
+                    continue
                 try:
                     # Stream files rather than loading potentially large logs into RAM.
                     # ZipFile.write opens the source before creating its archive member.
@@ -165,6 +169,8 @@ def create_diagnostic_archive(
                 except FileNotFoundError:
                     if required:
                         raise
+                    if name.startswith("crashes/native/"):
+                        dumps.skipped[source.name] = "disappeared"
                     skipped.append(name)
                     continue
                 included.append(name)
@@ -183,6 +189,7 @@ def create_diagnostic_archive(
                         "python": platform.python_version(),
                         "files": included,
                         "skipped_files": skipped,
+                        "native_dumps": dumps.summary(include_native_dumps, included),
                     },
                     ensure_ascii=False,
                     indent=2,
