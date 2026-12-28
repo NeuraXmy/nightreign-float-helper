@@ -6,9 +6,10 @@ from PyQt6.QtNetwork import QNetworkReply, QNetworkRequest
 
 from nightreign_overlay.plugins.p2p_latency.models import P2PPeer
 from nightreign_overlay.plugins.p2p_latency.playtime import MAX_PAGE_BYTES, PlaytimeService
-from nightreign_overlay.plugins.p2p_latency.public_playtime import parse_public_playtime
+from nightreign_overlay.plugins.p2p_latency.public_playtime import parse_games_playtime, parse_public_playtime
 
 TARGET = "76561198000000002"
+GAMES = b'<script>var g_rgGames = [{"appid":2622380,"hours_forever":"1,234.5"}];</script>'
 
 
 def profile(hours="12.5", app="2622380") -> bytes:
@@ -32,6 +33,47 @@ def test_unavailable_or_ambiguous_never_means_zero(page):
 
 def test_other_games_cannot_supply_nightreign_hours():
     assert parse_public_playtime(profile("400", "1245620") + profile("12.5")) == 750
+
+
+def test_localized_profile_and_games_list_totals():
+    assert (
+        parse_public_playtime(profile().replace(b"12.5 hrs on record", "总时数 859 小时".encode())) == 51540
+    )
+    assert parse_games_playtime(GAMES) == 74070
+    assert parse_games_playtime(GAMES.replace(b"hours_forever", b"hours")) is None
+    assert parse_games_playtime(GAMES.replace(b"2622380", b"1245620")) is None
+
+
+def test_direct_profile_miss_reads_games_list(service):
+    service.set_peers([peer()])
+    service.set_enabled(True)
+    service._network.replies[0].complete(profile(app="1245620"))
+    assert service.results[TARGET].state == "loading"
+    games = service._network.replies[1]
+    assert games.request.url().path().endswith("/games/")
+    games.complete(GAMES)
+    assert service.results[TARGET].minutes == 74070
+
+
+def test_browser_profile_miss_reads_games_list(service, monkeypatch):
+    jobs = []
+
+    class Browser(QObject):
+        finished = pyqtSignal(bytes, str)
+
+        def start(self, executable, target, *, games=False):
+            jobs.append((self, games))
+
+    monkeypatch.setattr("nightreign_overlay.plugins.p2p_latency.playtime.BrowserPage", Browser)
+    service._browser = "browser"
+    service.set_peers([peer()])
+    service.set_enabled(True)
+    service._network.replies[0].complete(b"", failed=True)
+    assert jobs[0][1] is False
+    jobs[0][0].finished.emit(profile(app="1245620"), "")
+    assert jobs[1][1] is True
+    jobs[1][0].finished.emit(GAMES, "")
+    assert service.results[TARGET].minutes == 74070
 
 
 class Reply(QObject):
@@ -200,8 +242,9 @@ def test_browser_fallback_is_serial_and_ignores_cancelled_results(service, monke
     class Browser(QObject):
         finished = pyqtSignal(bytes, str)
 
-        def start(self, executable, target):
+        def start(self, executable, target, *, games=False):
             self.target = target
+            self.games = games
             self.cancelled = False
             jobs.append(self)
 

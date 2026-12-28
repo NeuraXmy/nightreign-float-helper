@@ -1,9 +1,12 @@
 """Best-effort parsing of Steam's English public profile recent-game cards."""
 
+import json
 import re
 from decimal import Decimal
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
+
+_HOURS = r"((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)"
 
 
 class _ProfileParser(HTMLParser):
@@ -36,10 +39,10 @@ class _ProfileParser(HTMLParser):
             return
         classes = self.divs.pop()
         if "recent_game" in classes and self.target:
-            match = re.search(
-                r"(?<![\d.,])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s+hrs? on record\b",
-                " ".join(self.details),
-            )
+            details = " ".join(self.details)
+            match = re.search(rf"(?<![\d.,]){_HOURS}\s+(?:hrs?|hours?) on record\b", details)
+            if not match:
+                match = re.search(rf"(?:总时数|總時數)\s*{_HOURS}\s*(?:小时|小時)", details)
             if match:
                 self.minutes.append(int(Decimal(match[1].replace(",", "")) * 60))
 
@@ -50,3 +53,41 @@ def parse_public_playtime(raw_data: bytes) -> int | None:
     parser.feed(raw_data.decode("utf-8"))
     parser.close()
     return parser.minutes[0] if len(parser.minutes) == 1 else None
+
+
+class _GamesListParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.in_script = False
+        self.lists: list[list] = []
+
+    def handle_starttag(self, tag, attrs):
+        self.in_script = tag == "script"
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.in_script = False
+
+    def handle_data(self, data):
+        if not self.in_script:
+            return
+        match = re.search(r"(?m)^\s*(?:var\s+)?g_rgGames\s*=\s*(?=\[)", data)
+        if match:
+            games, _ = json.JSONDecoder().raw_decode(data, match.end())
+            self.lists.append(games)
+
+
+def parse_games_playtime(raw_data: bytes) -> int | None:
+    """Read total hours from the public games list's embedded game records."""
+    parser = _GamesListParser()
+    parser.feed(raw_data.decode("utf-8"))
+    parser.close()
+    if len(parser.lists) != 1:
+        return None
+    rows = [
+        game for game in parser.lists[0] if isinstance(game, dict) and str(game.get("appid")) == "2622380"
+    ]
+    if len(rows) != 1:
+        return None
+    hours = str(rows[0].get("hours_forever", "")).strip()
+    return int(Decimal(hours.replace(",", "")) * 60) if re.fullmatch(_HOURS, hours) else None

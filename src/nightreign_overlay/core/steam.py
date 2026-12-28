@@ -17,8 +17,11 @@ def profile_uri(steam_id: str) -> str | None:
     return f"steam://url/SteamIDPage/{steam_id}" if valid_steam_id(steam_id) else None
 
 
-def public_profile_url(steam_id: str) -> str | None:
-    return f"https://steamcommunity.com/profiles/{steam_id}/?l=english" if valid_steam_id(steam_id) else None
+def public_profile_url(steam_id: str, *, games: bool = False) -> str | None:
+    if not valid_steam_id(steam_id):
+        return None
+    page = "games/?tab=all&l=english" if games else "?l=english"
+    return f"https://steamcommunity.com/profiles/{steam_id}/{page}"
 
 
 def current_steam_account() -> str:

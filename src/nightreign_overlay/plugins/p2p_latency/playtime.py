@@ -20,7 +20,7 @@ from nightreign_overlay.core.steam_public_browser import (
 )
 
 from .models import P2PPeer
-from .public_playtime import parse_public_playtime
+from .public_playtime import parse_games_playtime, parse_public_playtime
 
 logger = logging.getLogger(__name__)
 _request_ids = count(1)
@@ -52,7 +52,7 @@ class PlaytimeService(QObject):
         self._pending: dict[str, QNetworkReply] = {}
         self._network = QNetworkAccessManager(self)
         self._browser = installed_browser()
-        self._waiting: dict[str, tuple[int, str]] = {}
+        self._waiting: dict[str, tuple[int, str, bool]] = {}
         self._browser_job: BrowserPage | None = None
         self._browser_target = ""
         self.timer = QTimer(self)
@@ -70,7 +70,7 @@ class PlaytimeService(QObject):
     def stop(self) -> None:
         self.enabled = False
         self.timer.stop()
-        for request_id, _ in self._waiting.values():
+        for request_id, _, _ in self._waiting.values():
             event("browser_queue_cancelled", request=request_id)
         self._waiting.clear()
         self._cancel_browser()
@@ -83,7 +83,7 @@ class PlaytimeService(QObject):
     def set_peers(self, peers: list[P2PPeer]) -> None:
         self._peers = {peer.steam_id for peer in peers if valid_steam_id(peer.steam_id)}
         for target in self._waiting.keys() - self._peers:
-            request_id, _ = self._waiting.pop(target)
+            request_id, _, _ = self._waiting.pop(target)
             event("browser_queue_cancelled", request=request_id)
         if self._browser_target not in self._peers:
             self._cancel_browser()
@@ -98,7 +98,7 @@ class PlaytimeService(QObject):
             return
         if self._waiting and not self._browser_job and self._browser:
             browser_target = next(iter(self._waiting))
-            request_id, original_error = self._waiting.pop(browser_target)
+            request_id, original_error, games = self._waiting.pop(browser_target)
             job = self._browser_job = BrowserPage(self)
             job.request_id = request_id
             self._browser_target = browser_target
@@ -108,7 +108,14 @@ class PlaytimeService(QObject):
                 self._browser_job = None
                 self._browser_target = ""
                 if active:
-                    self._record(browser_target, data, reason, request_id, transient=bool(reason))
+                    minutes = None if reason else _parse(data, games)
+                    if not reason and not games and minutes is None and _profile_has_activity(data):
+                        self._waiting[browser_target] = request_id, original_error, True
+                        self._query()
+                        return
+                    self._record(
+                        browser_target, data, reason, request_id, minutes=minutes, transient=bool(reason)
+                    )
                     logger.info(
                         "Steam playtime browser fallback: direct_error=%s state=%s",
                         original_error,
@@ -117,7 +124,7 @@ class PlaytimeService(QObject):
                 self._query()
 
             job.finished.connect(finished)
-            job.start(self._browser, browser_target)
+            job.start(self._browser, browser_target, games=games)
         now = self.clock()
         for target in sorted(self._peers):
             if target in self._pending or target in self._waiting or target == self._browser_target:
@@ -135,16 +142,18 @@ class PlaytimeService(QObject):
             self._browser_job.abort()
 
     def _record(
-        self, target: str, data: bytes, reason: str, request_id: int, *, transient: bool = False
+        self,
+        target: str,
+        data: bytes,
+        reason: str,
+        request_id: int,
+        *,
+        minutes: int | None = None,
+        transient: bool = False,
     ) -> None:
-        minutes = None
         markers = []
         if not reason:
-            try:
-                minutes = parse_public_playtime(data)
-                reason = "no_matching_playtime"
-            except (ValueError, UnicodeError):
-                reason = "invalid_page"
+            reason = "no_matching_playtime"
             if minutes is None:
                 markers = _page_markers(data)
         previous = self._cache.get(target)
@@ -170,8 +179,8 @@ class PlaytimeService(QObject):
             del self._cache[next(iter(self._cache))]
         self.results[target] = result
 
-    def _start(self, target: str) -> None:
-        request = QNetworkRequest(QUrl(public_profile_url(target) or ""))
+    def _start(self, target: str, *, request_id: int | None = None, games: bool = False) -> None:
+        request = QNetworkRequest(QUrl(public_profile_url(target, games=games) or ""))
         request.setTransferTimeout(10_000)
         request.setRawHeader(b"Accept-Language", b"en-US,en;q=0.8")
         request.setRawHeader(b"User-Agent", b"NightreignOverlayHelper/1.0")
@@ -185,8 +194,15 @@ class PlaytimeService(QObject):
             QNetworkRequest.Attribute.RedirectPolicyAttribute,
             QNetworkRequest.RedirectPolicy.SameOriginRedirectPolicy,
         )
-        request_id = next(_request_ids)
-        event("playtime_start", request=request_id, browser_available=bool(self._browser), timeout_ms=10_000)
+        if request_id is None:
+            request_id = next(_request_ids)
+        event(
+            "playtime_start",
+            request=request_id,
+            page="games" if games else "profile",
+            browser_available=bool(self._browser),
+            timeout_ms=10_000,
+        )
         snapshot_tls("before_get")
         started = time.monotonic()
         reply = self._network.get(request)
@@ -235,6 +251,7 @@ class PlaytimeService(QObject):
             event(
                 "playtime_direct",
                 request=request_id,
+                page="games" if games else "profile",
                 active=active,
                 error=error.name,
                 message=diagnostic_message(reply.errorString())
@@ -253,21 +270,39 @@ class PlaytimeService(QObject):
                 if oversized:
                     self._record(target, b"", "page_too_large", request_id)
                 elif fallback:
-                    self._waiting[target] = request_id, error.name
+                    self._waiting[target] = request_id, error.name, games
                 else:
-                    self._record(
-                        target,
-                        bytes(data),
-                        "" if error == QNetworkReply.NetworkError.NoError else error.name,
-                        request_id,
-                        transient=error in TRANSIENT_ERRORS,
-                    )
+                    body = bytes(data)
+                    success = error == QNetworkReply.NetworkError.NoError
+                    minutes = _parse(body, games) if success else None
+                    if success and not games and minutes is None and _profile_has_activity(body):
+                        self._start(target, request_id=request_id, games=True)
+                    else:
+                        self._record(
+                            target,
+                            body,
+                            "" if success else error.name,
+                            request_id,
+                            minutes=minutes,
+                            transient=error in TRANSIENT_ERRORS,
+                        )
                 self._query()
             reply.deleteLater()
 
         reply.readyRead.connect(read)
         reply.finished.connect(finish)
         deadline.start(10_000)
+
+
+def _parse(data: bytes, games: bool) -> int | None:
+    try:
+        return parse_games_playtime(data) if games else parse_public_playtime(data)
+    except ValueError:
+        return None
+
+
+def _profile_has_activity(data: bytes) -> bool:
+    return any(marker in data for marker in (b"recent_game", b"profile_gamecount", b"profile_content"))
 
 
 def _page_markers(data: bytes) -> list[str]:

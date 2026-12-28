@@ -92,9 +92,9 @@ class BrowserPage(QObject):
         self.reason = ""
         self.done = False
 
-    def start(self, executable: str, target: str) -> None:
+    def start(self, executable: str, target: str, *, games: bool = False) -> None:
         self._started_at = time.monotonic()
-        url = public_profile_url(target)
+        url = public_profile_url(target, games=games)
         version = None
         elevated = None
         if sys.platform == "win32":
@@ -105,6 +105,7 @@ class BrowserPage(QObject):
         event(
             "browser_start",
             request=self.request_id,
+            page="games" if games else "profile",
             browser=ntpath.basename(executable),
             parent_elevated=elevated,
             version=version,
