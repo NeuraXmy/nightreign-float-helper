@@ -287,6 +287,7 @@ def test_real_process_stderr_is_bounded_and_separate_from_dom(service, monkeypat
             super().start(sys.executable, ["-c", script])
 
     monkeypatch.setattr(steam_public_browser, "QProcess", TestProcess)
+    monkeypatch.setattr(steam_public_browser, "process_elevated", lambda _pid: False)
     service._browser = "msedge.exe"
     service.set_peers([peer()])
     service.set_enabled(True)
@@ -339,6 +340,71 @@ def test_ssl_diagnostics_preserve_error_without_browser_or_profile(service, monk
     assert events["playtime_direct"]["message"] == "handshake failed <redacted>"
     assert not events["playtime_direct"]["browser_queued"]
     assert events["playtime_result"]["reason"] == "SslHandshakeFailedError"
+
+
+def test_elevated_browser_route_captures_output_and_cleans_up(qapp, monkeypatch):
+    import os
+    import sys
+
+    if sys.platform != "win32":
+        pytest.skip("Windows process handles required")
+
+    import _winapi
+    import subprocess
+    from pathlib import Path
+
+    from PyQt6.QtTest import QSignalSpy
+
+    from nightreign_overlay.core import steam_public_browser
+    from nightreign_overlay.platforms import windows_unelevated
+
+    events = {}
+    monkeypatch.setattr(steam_public_browser, "event", lambda kind, **fields: events.update({kind: fields}))
+    real_launch = windows_unelevated._launch
+    elevated = steam_public_browser.process_elevated(os.getpid())
+    if not elevated:
+        monkeypatch.setattr(steam_public_browser, "process_elevated", lambda pid: pid == os.getpid())
+
+    def launch(executable, args, startup):
+        assert "--dump-dom" in args
+        assert any(arg.startswith("--user-data-dir=") for arg in args)
+        args = ["-c", "import sys; print('diagnostic', file=sys.stderr); print('page')"]
+        if elevated:
+            return real_launch(executable, args, startup)
+        # Exercise the same real pipe handles and lifecycle on a standard-user runner.
+        redirects = subprocess.STARTUPINFO(
+            dwFlags=startup.flags,
+            wShowWindow=startup.show,
+            hStdInput=startup.stdin,
+            hStdOutput=startup.stdout,
+            hStdError=startup.stderr,
+        )
+        command = subprocess.list2cmdline([executable, *args])
+        process, thread, pid, _ = _winapi.CreateProcess(
+            executable,
+            command,
+            None,
+            None,
+            True,
+            _winapi.CREATE_NO_WINDOW,
+            None,
+            None,
+            redirects,
+        )
+        _winapi.CloseHandle(thread)
+        return process, pid
+
+    monkeypatch.setattr(windows_unelevated, "_launch", launch)
+    job = steam_public_browser.BrowserPage(qapp)
+    profile = Path(job.profile.path())
+    finished = QSignalSpy(job.finished)
+    job.start(sys._base_executable, TARGET)
+    assert finished or finished.wait(5000)
+    assert list(finished[0]) == [b"page\r\n", ""]
+    assert events["browser_start"]["parent_elevated"] is True
+    assert events["browser_started"]["child_elevated"] is False
+    assert events["browser_exit"]["stderr"] == "diagnostic"
+    assert not profile.exists()
 
 
 @pytest.mark.parametrize("body", [profile(), b""])
