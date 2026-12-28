@@ -52,7 +52,13 @@ def is_foreign_root_icu(entry):
     )
 
 
-a.binaries = [entry for entry in a.binaries if not is_foreign_root_icu(entry)]
+a.binaries = [
+    entry
+    for entry in a.binaries
+    if not is_foreign_root_icu(entry)
+    # Qt uses Schannel on Windows. Python's bundled OpenSSL DLLs are still needed by _ssl.
+    and Path(entry[0]).name.lower() != "qopensslbackend.dll"
+]
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz,

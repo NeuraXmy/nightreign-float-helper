@@ -70,6 +70,12 @@ def main() -> int:
             status = configure_windows_minidumps(directory.parent / "crashes" / "native")
             log.info("Windows native crash dumps: %s", status)
         event("startup", version=APP_VERSION, wer=status, frozen=bool(getattr(sys, "frozen", False)))
+        if sys.platform == "win32":
+            from PyQt6.QtNetwork import QSslSocket
+
+            # Keep Qt from resolving OpenSSL by name against third-party directories on PATH.
+            if not QSslSocket.setActiveBackend("schannel"):
+                log.warning("Could not select the Windows Schannel backend for Qt TLS")
         # qfluentwidgets prints a promotional banner when first imported; keep the console clean.
         with contextlib.redirect_stdout(io.StringIO()):
             import qfluentwidgets  # noqa: F401
