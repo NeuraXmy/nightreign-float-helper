@@ -27,6 +27,49 @@ def _configure_process_apis() -> tuple[ctypes.WinDLL, ctypes.WinDLL]:
     return user32, kernel32
 
 
+def process_elevated(pid: int) -> bool | None:
+    """Query TokenElevation only. A short-lived browser can exit before the query."""
+    if not pid:
+        return None
+    try:
+        _, kernel = _configure_process_apis()
+        security = ctypes.WinDLL("advapi32", use_last_error=True)
+        security.OpenProcessToken.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.HANDLE),
+        ]
+        security.OpenProcessToken.restype = wintypes.BOOL
+        security.GetTokenInformation.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        security.GetTokenInformation.restype = wintypes.BOOL
+        process = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not process:
+            return None
+        token = wintypes.HANDLE()
+        try:
+            if not security.OpenProcessToken(process, 0x0008, ctypes.byref(token)):  # TOKEN_QUERY
+                return None
+            elevated = wintypes.DWORD()
+            size = wintypes.DWORD()
+            if security.GetTokenInformation(
+                token, 20, ctypes.byref(elevated), ctypes.sizeof(elevated), ctypes.byref(size)
+            ):
+                return bool(elevated.value)
+        finally:
+            if token.value:
+                kernel.CloseHandle(token)
+            kernel.CloseHandle(process)
+    except (AttributeError, OSError):
+        return None
+    return None
+
+
 def process_image_name(pid: int) -> str | None:
     """Executable file name of ``pid`` (``None`` without permission or when it exited)."""
     _user32, kernel32 = _configure_process_apis()

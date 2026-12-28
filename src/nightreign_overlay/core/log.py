@@ -13,6 +13,8 @@ from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from types import TracebackType
 
+from nightreign_overlay.core.runtime_diagnostics import setup_events
+
 ROOT_LOGGER_NAME = "nightreign_overlay"
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 
@@ -43,6 +45,7 @@ def setup_logging(log_dir: Path, level: str = "INFO") -> None:
     )
     file_handler.setFormatter(formatter)
     root.addHandler(file_handler)
+    setup_events(log_dir)
 
     _install_exception_hooks()
 

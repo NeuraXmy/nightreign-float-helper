@@ -16,6 +16,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from nightreign_overlay.core.log import get_logger
+from nightreign_overlay.core.runtime_diagnostics import module_origin
 from nightreign_overlay.meta import APP_ID, APP_VERSION
 
 log = get_logger(__name__)
@@ -218,6 +219,12 @@ def _application_errors(root: ElementTree.Element) -> list[dict[str, str]]:
             continue
         if "fault_module" in fields:
             fields["fault_module"] = ntpath.basename(fields["fault_module"])
+        data = event.find("e:EventData", _WINDOWS_EVENT_NS)
+        if data is not None:
+            module = data.findtext("e:Data[@Name='ModulePath']", namespaces=_WINDOWS_EVENT_NS)
+            app = data.findtext("e:Data[@Name='AppPath']", namespaces=_WINDOWS_EVENT_NS)
+            if module and ntpath.basename(module).casefold() == fields.get("fault_module", "").casefold():
+                fields["fault_module_origin"] = module_origin(module, app or "")
         time = system.find("e:TimeCreated", _WINDOWS_EVENT_NS)
         if time is not None and (timestamp := time.get("SystemTime")):
             fields["time_utc"] = timestamp

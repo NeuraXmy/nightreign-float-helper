@@ -37,6 +37,8 @@ def test_other_games_cannot_supply_nightreign_hours():
 class Reply(QObject):
     readyRead = pyqtSignal()
     finished = pyqtSignal()
+    sslErrors = pyqtSignal(list)
+    encrypted = pyqtSignal()
 
     def __init__(self, request, parent):
         super().__init__(parent)
@@ -57,6 +59,13 @@ class Reply(QObject):
             if self.aborted or self.failed
             else QNetworkReply.NetworkError.NoError
         )
+
+    def errorString(self):
+        return "test error"
+
+    def attribute(self, key):
+        assert key == QNetworkRequest.Attribute.HttpStatusCodeAttribute
+        return None if self.failed else 200
 
     def abort(self):
         if not self.aborted:
@@ -242,6 +251,94 @@ def test_browser_start_failure_cleans_profile(qapp, tmp_path):
     assert finished or finished.wait(2000)
     assert list(finished[0]) == [b"", "browser_start_failed"]
     assert not profile_dir.exists()
+
+
+@pytest.mark.parametrize("code", [0, 23])
+def test_real_process_stderr_is_bounded_and_separate_from_dom(service, monkeypatch, code):
+    import sys
+
+    from PyQt6.QtCore import QProcess
+    from PyQt6.QtTest import QSignalSpy
+
+    from nightreign_overlay.core import steam_public_browser
+    from nightreign_overlay.plugins.p2p_latency import playtime
+
+    events = []
+
+    def collect(kind, **fields):
+        events.append({"event": kind, **fields})
+
+    monkeypatch.setattr(playtime, "event", collect)
+    monkeypatch.setattr(steam_public_browser, "event", collect)
+    script = (
+        "import sys\n"
+        "print('Access denied: administrator', file=sys.stderr)\n"
+        "print('Cookie: private-value', file=sys.stderr)\n"
+        "print(r'C:\\Users\\private-user\\temp', file=sys.stderr)\n"
+        f"print('https://steamcommunity.com/profiles/{TARGET}/', file=sys.stderr)\n"
+        "print('x'*200000, file=sys.stderr)\n"
+        "print('This profile is private. Hidden-name')\n"
+        f"sys.exit({code})"
+    )
+
+    class TestProcess(QProcess):
+        def start(self, program, arguments):
+            assert "--dump-dom" in arguments
+            super().start(sys.executable, ["-c", script])
+
+    monkeypatch.setattr(steam_public_browser, "QProcess", TestProcess)
+    service._browser = "msedge.exe"
+    service.set_peers([peer()])
+    service.set_enabled(True)
+    reply = service._network.replies[0]
+    reply.complete(b"", failed=True)
+    job = service._browser_job
+    finished = QSignalSpy(job.finished)
+    assert finished or finished.wait(5000)
+    assert len(finished) == 1
+    assert len({row["request"] for row in events}) == 1
+    assert [row["event"] for row in events] == [
+        "playtime_start",
+        "playtime_direct",
+        "browser_start",
+        "browser_started",
+        "browser_exit",
+        "playtime_result",
+    ]
+    assert events[1]["browser_queued"] and events[1]["error"] == "OperationCanceledError"
+    exit_event = events[-2]
+    assert exit_event["exit_code"] == code and exit_event["child_pid"] > 0
+    assert exit_event["stderr_bytes"] > 200000 and exit_event["stderr_truncated"]
+    assert "administrator" in exit_event["stderr"] and len(exit_event["stderr"]) <= 1024
+    for private in (TARGET, "Hidden-name", "private-user", "private-value", "steamcommunity.com"):
+        assert private not in str(events)
+    if code:
+        assert events[-1]["reason"] == "browser_load_failed"
+        assert finished[0][0] == b""
+    else:
+        assert events[-1]["markers"] == ["private"]
+        assert finished[0][0].strip() == b"This profile is private. Hidden-name"
+
+
+def test_ssl_diagnostics_preserve_error_without_browser_or_profile(service, monkeypatch):
+    from PyQt6.QtNetwork import QSslError
+
+    from nightreign_overlay.plugins.p2p_latency import playtime
+
+    events = {}
+    monkeypatch.setattr(playtime, "event", lambda kind, **fields: events.update({kind: fields}))
+    service._browser = "msedge.exe"
+    service.set_peers([peer()])
+    service.set_enabled(True)
+    reply = service._network.replies[0]
+    reply.sslErrors.emit([QSslError(QSslError.SslError.CertificateExpired)])
+    monkeypatch.setattr(reply, "error", lambda: QNetworkReply.NetworkError.SslHandshakeFailedError)
+    monkeypatch.setattr(reply, "errorString", lambda: f"handshake failed https://example.com/{TARGET}")
+    reply.complete(b"", failed=True)
+    assert events["playtime_ssl_errors"]["errors"] == ["CertificateExpired"]
+    assert events["playtime_direct"]["message"] == "handshake failed <redacted>"
+    assert not events["playtime_direct"]["browser_queued"]
+    assert events["playtime_result"]["reason"] == "SslHandshakeFailedError"
 
 
 @pytest.mark.parametrize("body", [profile(), b""])

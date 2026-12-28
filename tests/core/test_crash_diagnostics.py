@@ -165,3 +165,12 @@ def test_windows_errors_are_optional_and_query_failure_is_distinguishable(monkey
         "lookback_days": 14,
         "events": [],
     }
+
+
+def test_windows_event_keeps_fault_source_without_install_path():
+    xml = _event("nightreign-overlay-helper.exe").replace(
+        r"C:\private\module.dll", r"C:\private\_internal\_imagingft.pyd"
+    )
+    summary = crashes._application_errors(crashes.ElementTree.fromstring(f"<Events>{xml}</Events>"))
+    assert summary[0]["fault_module_origin"] == "app/_internal/_imagingft.pyd"
+    assert "private" not in json.dumps(summary)
