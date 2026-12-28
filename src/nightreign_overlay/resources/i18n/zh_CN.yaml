@@ -156,7 +156,7 @@ settings:
     working: 正在打包，请稍候…
     failed: "打包失败，请检查文件是否可读取、磁盘是否可写后重试。\n{error}"
     success: "已导出 {count} 个文件。请将 ZIP 以邮件形式发送到 {email}。若无法发送 ZIP，可将后缀名改为 .txt 后再发送。\n{path}"
-    skipped: "有 {count} 个文件在打包时已被清理，未包含在压缩包中，详见 manifest.json。"
+    skipped: "有 {count} 项诊断资料未能收集，详见 manifest.json。"
     open_directory: 打开所在目录
     close: 关闭
   restart:

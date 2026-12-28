@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QWidget
 from qfluentwidgets import CaptionLabel, FluentIcon, HyperlinkCard, PushSettingCard, SettingCard
@@ -35,6 +37,7 @@ class AboutPage(ScrollPage):
         super().__init__("aboutPage", parent=parent)
         self._config = config
         self._store = store
+        self.runtime_snapshot: Callable[[], dict[str, object]] | None = None
         self.addWidget(Banner(self.view))
         self.addWidget(CaptionLabel(tr("about.rain_quote"), self.view))
 
@@ -119,5 +122,6 @@ class AboutPage(ScrollPage):
 
     def _export_diagnostics(self) -> None:
         dialog = DiagnosticExportDialog(self.window(), store=self._store)
+        dialog.runtime_snapshot = self.runtime_snapshot
         dialog.exec()
         dialog.deleteLater()

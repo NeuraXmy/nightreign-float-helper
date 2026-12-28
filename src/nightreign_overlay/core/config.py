@@ -231,6 +231,7 @@ class ConfigStore(QObject):
         self._data: dict[str, Any] = {}
         self._groups: list[ConfigGroup] = []
         self._import_pending = False
+        self._snapshot_defaults: set[str] = set()
         self._dirty = False
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
@@ -259,6 +260,7 @@ class ConfigStore(QObject):
     def snapshot(self, *, include_unknown: bool = True) -> dict[str, Any]:
         """Copy normalized settings (including defaults) on the owning thread without saving them."""
         data = copy.deepcopy(self._data) if include_unknown else {}
+        self._snapshot_defaults.clear()
         for group in self._groups:
             stored = self._section(group.namespace, create=False) or {}
             section = data
@@ -272,8 +274,19 @@ class ConfigStore(QObject):
                     value = section.get(key, stored.get(key, item.value))
                     section[key] = item.option.normalize(copy.deepcopy(value))
                 except (ValueError, TypeError, OverflowError):
+                    self._snapshot_defaults.add(f"{group.namespace}.{key}")
                     section[key] = copy.deepcopy(item.default)
         return data
+
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        return {
+            "load_failed": self.load_failed,
+            "backup_created": self.load_backup is not None,
+            "save_failed": self._save_error,
+            "unsaved": self._dirty,
+            "import_pending": self._import_pending,
+            "snapshot_defaults": sorted(self._snapshot_defaults),
+        }
 
     def read_import_file(self, path: Path) -> dict[str, Any]:
         """Read and validate a complete replacement without modifying current settings."""

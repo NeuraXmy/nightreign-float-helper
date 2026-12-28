@@ -223,6 +223,13 @@ class RegionPlugin(Plugin):
         self._preview: _RegionPreview | None = None
         self._tutorial: QDialog | None = None
 
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        return {
+            "manual_regions": len(self.config.regions.value),
+            "preview_visible": self._preview is not None and self._preview.isVisible(),
+            "tutorial_visible": self._tutorial is not None and self._tutorial.isVisible(),
+        }
+
     def on_activate(self) -> None:
         self.ctx.provide(RegionApi, _RegionService(self))
         self.ctx.provide(TutorialWindowApi, _RegionTutorialService(self))

@@ -66,6 +66,7 @@ def test_capture_frames_carry_the_shared_hdr_setting(
     plugin.on_load()
     source = QImage(4, 3, QImage.Format.Format_RGB32)
     source.fill(0xFF808080)
+    monkeypatch.setattr(capture_plugin, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(
         capture_plugin,
         "_MaaCapture",
@@ -95,6 +96,7 @@ def test_capture_and_hotkeys_follow_the_foreground_policy(
     )
     capture.on_load()
     source = QImage(4, 3, QImage.Format.Format_RGB32)
+    monkeypatch.setattr(capture_plugin, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(
         capture_plugin,
         "_MaaCapture",
@@ -479,6 +481,7 @@ def test_real_input_initialization_cleans_keyboard_when_mouse_start_fails(store,
     )
     plugin = _input_plugin(store, tmp_path)
     plugin.config.enable_global_listener.set(True)
+    monkeypatch.setattr(plugin, "_start_joystick_polling", lambda: None)
     plugin.on_activate()
     assert calls == ["keyboard started", "keyboard stopped", "mouse stopped"]
     plugin.ctx.release()

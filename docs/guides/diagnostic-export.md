@@ -15,14 +15,16 @@
 | 路径 | 内容 |
 |---|---|
 | `problem.txt` | UTF-8 问题描述，未填写时为空 |
+| `runtime.json` | 点击导出时的进程、运行时版本、显示器、前台限制、悬浮窗、插件依赖和运行状态、调试图片队列及配置读写状态 |
 | `settings.yaml` | 点击导出时的应用和已注册插件设置快照，包含生效的默认值、未落盘的修改、插件开关、截图设置、标定区域和快捷键；不复制原始设置文件里的未知键 |
 | `logs/` | 用户数据目录中的现有日志，包括轮转日志 |
-| `logs/diagnostics.jsonl` | 按 UTC 时间和 PID 记录启动、WER 配置、TLS 模块和 Steam 时长查询。每份 512 KiB，另保留两份轮转文件，独立于日常日志级别 |
+| `logs/diagnostics.jsonl` | 按 UTC 时间和 PID 记录启动与退出、插件生命周期、游戏窗口状态、更新检查与下载、辅助进程、失败与恢复、WER 配置、TLS 模块和 Steam 时长查询。每份 512 KiB，另保留两份轮转文件，独立于日常日志级别 |
 | `crashes/python-fatal-*.log` | 致命错误的 Python 线程栈，或传出应用入口的未处理 Python 异常；仅导出非空文件 |
 | `crashes/python-fatal-*.json` | 与上述日志同名的运行元数据，包括运行 ID、进程号、UTC 启动时间、助手及 Python 版本 |
 | `crashes/windows-application-errors.json` | Windows 应用日志中最近 14 天最多 20 条相关崩溃摘要，覆盖本工具、游戏、联机辅助程序、截图探针和音频采集辅助程序的 Application Error（事件 1000） |
 | `crashes/native/*.dmp` | 后台自动选择最新 3 份有效转储，合计上限为 128 MiB。若加上更早的转储后总计仍在 16 MiB 以内，最多收录 5 份。大小均按压缩前计算 |
 | `debug/` | 当前保留的调试图片与对应 JSON，保留原有子目录结构 |
+| `map_issue_reports/` | 手动提交的地图识别问题记录及相关现场资料 |
 | `capture-tests/<时间>-<编号>/` | 递归收集每次截图自检留存的 `native.log`、`report.json` 和校验失败时保存的 `rejected-*.jpg` 等文件，跳过 `.tmp`。探针提前退出时也会收集已生成的文件 |
 | `p2p_helper/identity/` | 联机辅助程序的恢复事务、停止记录、状态、客户端租约、请求与结果 JSON，包含根目录及两个匹配槽；跳过锁和临时文件 |
 | `commendations/` | 独立数据目录下的点赞事务 JSON，用于排查发送结果和冷却状态。常规 Windows 安装的同类记录位于 `p2p_helper/identity/commendations/` |
@@ -49,7 +51,13 @@
 
 ## 如何核对诊断记录
 
-先查 `manifest.json` 的 `native_dumps`。`eligible` 列出扫描时选中的文件，`included` 列出成功写入 ZIP 的文件。如果目录为空或缺失，结合相应 PID 的 `startup.wer` 判断采集条件。目录现状无法区分从未生成和已被系统清理。`excluded` 统计格式不完整、读取失败和超限等情况，`skipped` 记录选中后消失或发生变化的文件。
+先看 `manifest.json` 的 `source_groups` 和 `issues`。每组列出目录状态、已打包文件数和压缩前字节数。缺失、路径重定向、无法读取和部分收集分别标为 `missing`、`redirected`、`unreadable`、`incomplete`。扫描、读取或序列化错误会附上相对路径、阶段、异常类型和可用的系统错误码。Windows 事件读取失败时，事件摘要也包含失败类型和可用的返回码。
+
+`runtime.json` 由界面线程在点击导出时读取。插件详情取自现有状态，不触发截图、联网或额外硬件探测。先核对 `game` 的检测、显示和输入许可，再看 `plugins` 的开关、状态、依赖和 `runtime`。例如截图已被请求但画面过旧，可查 `capture` 的消费者、工作线程、待处理请求和帧年龄。悬浮窗不显示时可对照 `overlays` 的显示请求、实际可见性和位置与 `screens` 的屏幕范围。调试图片缺失时查 `debug_images` 的排队、丢弃和写入错误数。个别插件或窗口无法读取时会留下 `snapshot_error`，其余部分继续采集。
+
+重启后导出的快照属于新进程。排查上一次运行时，按 PID 和时间对齐 `app.log`、`diagnostics.jsonl`、崩溃元数据和 Windows 事件。应用日志使用本地时间，诊断事件使用 UTC。连续失败通常只写首次异常和恢复摘要，高频重试按类别限频，下一次记录中的 `suppressed` 是期间省略的次数。若没有下一次记录，最后一段被省略的次数不会写出。外部进程的异常摘要不能替代完整堆栈。
+
+核对转储时查 `manifest.json` 的 `native_dumps`。`eligible` 列出扫描时选中的文件，`included` 列出成功写入 ZIP 的文件。如果目录为空或缺失，结合相应 PID 的 `startup.wer` 判断采集条件。目录现状无法区分从未生成和已被系统清理。`excluded` 统计格式不完整、读取失败和超限等情况，`skipped` 记录选中后消失或发生变化的文件。
 
 在 `diagnostics.jsonl` 及轮转文件中按时间、PID 对齐崩溃事件。`tls_modules` 在启动、首次请求前后及首次收到加密、证书错误或完成信号时各采样一次。模块来源按应用目录、Windows、Program Files 归类，其他位置显示为 `external`。采样仅反映当时已加载的模块。若崩溃发生在两次采样之间，优先核对对应的转储。
 
@@ -65,11 +73,13 @@
 - [`ui/pages/about.py`](../../src/nightreign_overlay/ui/pages/about.py)：问题反馈入口。
 
 ```bash
-python -m pytest tests/core/test_diagnostics.py tests/core/test_crash_diagnostics.py tests/core/test_native_dumps.py tests/core/test_runtime_diagnostics.py tests/plugins/test_keyless_playtime.py tests/ui/test_diagnostic_export.py -q
+python -m pytest tests/core/test_diagnostics.py tests/core/test_crash_diagnostics.py tests/core/test_native_dumps.py tests/core/test_runtime_diagnostics.py tests/plugins/test_keyless_playtime.py tests/ui/test_diagnostic_export.py tests/ui/test_runtime_snapshot.py tests/core/test_debug_images.py tests/core/test_plugin_manager.py -q
 ```
 
 回归覆盖真实 ZIP 内容及 CRC、中文描述和同名附件、元数据与图片字节保持、缺少诊断目录、保留策略删除文件、无效附件、写入失败清理，设置快照与未知键排除、致命子进程堆栈及 Windows 事件筛选，以及界面的后台执行、重复提交保护、失败重试和关于页入口。
 
 Windows 发布验收可在隔离环境中使用与发布入口相同的打包方式，将测试专用原生异常触发点分别放在界面初始化前和工作线程内。每次运行确认应用日志的 WER 配置状态和系统事件，检查转储的 PID 与对应运行的 UTC 启动时间，并在 WinDbg 中用 `!analyze -v`、`.ecxr` 和 `k` 核对异常线程及原生调用栈。调试时保留与发布版本匹配的 EXE、DLL 和可取得的符号。核对自动收录的转储数量和时间顺序，验证文件可打开，WER 无法采集时仍能导出文本证据。
+
+Windows 开发版还应在多显示器和不同缩放比例下切换游戏前台、暂停与恢复采集、启停插件，核对实际显示和 `runtime.json`。模拟辅助进程缺失、启动失败、退出后重试和恢复，核对 PID、错误码、间隔及日志增长速度。导出时分别测试占用日志文件、设置目录无权限、无转储和已有转储。对比长时间游戏时的 CPU、帧时间和日志写入量，确认正常采集期间没有逐帧日志。
 
 [返回指南索引](README.md)

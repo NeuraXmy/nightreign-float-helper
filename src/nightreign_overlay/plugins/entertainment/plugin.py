@@ -9,6 +9,7 @@ from PyQt6.QtCore import QRect, Qt, pyqtSignal
 from PyQt6.QtWidgets import QWidget
 from qfluentwidgets import FluentIcon
 
+from nightreign_overlay.core.failure_streak import FailureStreak
 from nightreign_overlay.plugin import Plugin, PluginKind, PluginManifest
 from nightreign_overlay.plugins.audio.api import AudioApi
 from nightreign_overlay.plugins.audio.config import LoopAudioConfig
@@ -50,6 +51,7 @@ class EntertainmentPlugin(Plugin):
     _completed = pyqtSignal(object, object)
 
     def on_load(self) -> None:
+        self._detection_failures = FailureStreak(self.ctx.log, "Down-state detection")
         self.config = self.ctx.config(EntertainmentConfig)
         self.loop_audio = self.ctx.config(LoopAudioConfig, "audio.down_loop")
         if (
@@ -85,6 +87,16 @@ class EntertainmentPlugin(Plugin):
         self.config.detect_enabled.valueChanged.connect(self._set_enabled)
         self.loop_audio.enabled.valueChanged.connect(self._loop_audio_enabled_changed)
         self.loop_audio.fade_out.valueChanged.connect(self._update_loop_config)
+
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        return {
+            "active": self._active,
+            "pending": self._pending,
+            "calibrating": self._calibrating,
+            "stream_acquired": self._stream_acquired,
+            "teammate_limit": self._detect_limit,
+            "failures": self._detection_failures.count,
+        }
 
     def on_activate(self) -> None:
         regions = self.ctx.services.require(RegionApi)
@@ -174,9 +186,11 @@ class EntertainmentPlugin(Plugin):
         def done(job: Future) -> None:
             try:
                 result, self_result = job.result()
-            except Exception:
-                self.ctx.log.exception("Down-state detection failed")
+            except Exception as error:
+                self._detection_failures.failed(type(error).__name__, error)
                 result, self_result = None, None
+            else:
+                self._detection_failures.recovered()
             self._completed.emit((generation, result, self_result, self_region, teammate_count), region)
 
         future.add_done_callback(done)

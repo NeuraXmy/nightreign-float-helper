@@ -58,6 +58,16 @@ class AudioPlugin(Plugin, AudioApi):
         self._loop_volume = volume
         self._loop_output.setVolume(volume * self._app_config.master_volume.value / 100)
 
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        return {
+            "player_initialized": self._player is not None,
+            "loop_initialized": self._loop_player is not None,
+            "loop_active": self._loop_stack.top is not None,
+            "fade_active": self._fade_timer.isActive(),
+            "playback_failures": self._finite_failures.count,
+            "loop_failures": self._loop_failures.count,
+        }
+
     def on_activate(self) -> None:
         if self.ctx.services.get(AudioApi) is None:
             self.ctx.provide(AudioApi, self)

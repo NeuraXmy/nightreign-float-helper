@@ -12,6 +12,7 @@ from typing import Any, TypeVar
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
+from nightreign_overlay.core.failure_streak import FailureStreak
 from nightreign_overlay.core.log import get_logger
 
 log = get_logger(__name__)
@@ -28,6 +29,8 @@ class Subscription:
         self.event_type = event_type
         self.handler = handler
         self.active = True
+        name = getattr(handler, "__qualname__", type(handler).__name__)
+        self.failures = FailureStreak(log, f"Event handler {name} for {event_type.__name__}")
 
     def cancel(self) -> None:
         if self.active:
@@ -64,5 +67,8 @@ class EventBus(QObject):
                     continue
                 try:
                     subscription.handler(event)
-                except Exception:
-                    log.exception("Event handler %r failed for %r", subscription.handler, event)
+                except Exception as error:
+                    subscription.failures.failed(type(event).__name__, error)
+                else:
+                    if subscription.failures.count:
+                        subscription.failures.recovered()

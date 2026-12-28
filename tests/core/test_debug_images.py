@@ -81,6 +81,26 @@ def test_oversized_snapshot_is_rejected_before_copy(store, monkeypatch):
     monkeypatch.setattr(debug_module, "MAX_PENDING_BYTES", 10)
     try:
         assert not service.save("huge", np.zeros((10, 10, 3), dtype=np.uint8))
+        assert service.diagnostic_snapshot()["queue_drops"] == 1
         assert not service._pending
     finally:
         service.close()
+
+
+def test_debug_writer_reports_failures_and_recovery(store, monkeypatch, caplog):
+    config = store.bind(AppConfig, "app")
+    service = DebugImageService(config.debug_images_enabled)
+    image = QImage(10, 10, QImage.Format.Format_RGB32)
+    with caplog.at_level("INFO"):
+        try:
+            with monkeypatch.context() as patch:
+                patch.setattr(QImage, "save", lambda *args: False)
+                for _ in range(5):
+                    service._write("test", image, {}, 1)
+            service._write("test", image, {}, 1)
+        finally:
+            service.close()
+    snapshot = service.diagnostic_snapshot()
+    assert snapshot["errors"] == 5 and snapshot["written"] == 1
+    assert caplog.text.count("Debug image storage failed") == 1
+    assert "recovered after 5" in caplog.text

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import heapq
 import importlib
+import json
 import pkgutil
 import sys
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from nightreign_overlay.core.config import ConfigGroup, ConfigStore, Option
 from nightreign_overlay.core.events import EventBus
 from nightreign_overlay.core.i18n import Translator
 from nightreign_overlay.core.log import get_logger
+from nightreign_overlay.core.runtime_diagnostics import event
 from nightreign_overlay.core.services import ServiceRegistry
 from nightreign_overlay.plugin.base import Plugin, PluginKind, PluginManifest
 from nightreign_overlay.plugin.context import PluginContext
@@ -87,6 +89,7 @@ class PluginManager(QObject):
         self._config = store.bind(PluginManagerConfig, "plugin_manager")
         self._records: dict[str, PluginRecord] = {}
         self._order: list[str] = []
+        self._discovery_errors: dict[str, str] = {}
 
     # -- registration -------------------------------------------------------------------------
 
@@ -97,17 +100,21 @@ class PluginManager(QObject):
             if not module_info.ispkg:
                 continue
             module_name = f"{package_name}.{module_info.name}"
+            event("plugin_import", plugin=module_info.name)
             try:
                 module = importlib.import_module(module_name)
                 # Lazy package exports can import the implementation in __getattr__.
                 plugin_cls = getattr(module, PLUGIN_ATTRIBUTE, None)
-            except Exception:
+            except Exception as error:
+                self._discovery_errors[module_name] = type(error).__name__
                 log.exception("Failed to import plugin package %s", module_name)
                 continue
             if plugin_cls is None:
+                self._discovery_errors[module_name] = "missing_plugin_class"
                 log.warning("Plugin package %s does not define %s", module_name, PLUGIN_ATTRIBUTE)
                 continue
             self.register(plugin_cls)
+        event("discovery_complete", plugins=list(self._records), errors=self._discovery_errors)
 
     def register(self, plugin_cls: type[Plugin]) -> None:
         plugin_id = plugin_cls.manifest.id
@@ -122,12 +129,14 @@ class PluginManager(QObject):
         self._order = self._resolve_order()
         for plugin_id in self._order:
             record = self._records[plugin_id]
+            event("plugin_load", plugin=plugin_id)
             root_dir = _plugin_root(record.cls)
             # Translations are loaded even for unavailable plugins so the UI can name them.
             self._translator.load_dir(plugin_id, root_dir / "i18n")
             if record.state == PluginState.UNAVAILABLE:
                 continue
             self._load_plugin(record)
+        event("plugins_loaded", states={pid: record.state for pid, record in self._records.items()})
 
     def _load_plugin(self, record: PluginRecord) -> bool:
         ctx = PluginContext(
@@ -174,6 +183,28 @@ class PluginManager(QObject):
     def records(self) -> list[PluginRecord]:
         """All plugins: resolved ones in activation order, followed by unavailable ones."""
         return [self._records[plugin_id] for plugin_id in self._order]
+
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        plugins = {}
+        for record in self.records():
+            state = {
+                "enabled": self.is_enabled(record.id),
+                "state": record.state,
+                "version": record.manifest.version,
+                "requires": record.manifest.requires,
+                "missing": record.missing,
+                "circular": record.circular,
+            }
+            if record.state == PluginState.ACTIVE and record.plugin is not None:
+                try:
+                    # Detach mutable values before passing the snapshot to the archive thread.
+                    details = record.plugin.diagnostic_snapshot()
+                    if details:
+                        state["runtime"] = json.loads(json.dumps(details, allow_nan=False))
+                except Exception as error:
+                    state["snapshot_error"] = type(error).__name__
+            plugins[record.id] = state
+        return {"plugins": plugins, "discovery_errors": dict(self._discovery_errors)}
 
     def get(self, plugin_id: str) -> PluginRecord | None:
         return self._records.get(plugin_id)
@@ -263,8 +294,10 @@ class PluginManager(QObject):
             return
         inactive = [p for p in record.manifest.requires if not self.is_active(p)]
         if inactive:
+            event("plugin_blocked", plugin=plugin_id, inactive=inactive)
             log.warning("Plugin %s not activated, requirements inactive: %s", plugin_id, inactive)
             return
+        event("plugin_activate", plugin=plugin_id)
         try:
             record.plugin.on_activate()
         except Exception as e:
@@ -272,6 +305,7 @@ class PluginManager(QObject):
             record.plugin.ctx.release()
             record.state = PluginState.FAILED
             record.error = str(e)
+            event("plugin_activation_failed", plugin=plugin_id, error=type(e).__name__)
         else:
             record.state = PluginState.ACTIVE
             record.error = ""
@@ -281,6 +315,7 @@ class PluginManager(QObject):
     def _deactivate(self, plugin_id: str) -> None:
         record = self._records[plugin_id]
         assert record.plugin is not None
+        event("plugin_deactivate", plugin=plugin_id)
         try:
             record.plugin.on_deactivate()
         except Exception:

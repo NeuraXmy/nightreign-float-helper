@@ -156,7 +156,7 @@ settings:
       and try again.
 
       {path}'
-    skipped: Skipped {count} files removed during export; see manifest.json
+    skipped: "Could not collect {count} diagnostic items. See manifest.json for details."
     open_directory: Open folder
     close: Close
   restart:

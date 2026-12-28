@@ -22,6 +22,13 @@ class SteamRecoveryPlugin(Plugin, RecoveryApi):
         self._controller = None
         self._status = RecoveryStatus()
 
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        return {
+            "controller": self._controller is not None,
+            "peers": len(self._status.peers),
+            "pending": sum(peer.pending for peer in self._status.peers),
+        }
+
     def on_activate(self) -> None:
         self.ctx.provide(RecoveryApi, self)
         if sys.platform != "win32":

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from argparse import Namespace
 from collections.abc import Sequence
 
 import cv2
-from PyQt6.QtCore import QLocale, QObject, QProcess, Qt, QTimer
+from PyQt6.QtCore import PYQT_VERSION_STR, QLocale, QObject, QProcess, Qt, QTimer, qVersion
 from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import QApplication, QSystemTrayIcon
 from qfluentwidgets import FluentTranslator
@@ -23,6 +24,7 @@ from nightreign_overlay.core.game_window import ForegroundPolicy, GameWindowMoni
 from nightreign_overlay.core.log import get_logger, set_log_level
 from nightreign_overlay.core.notifications import DiagnosticNotice
 from nightreign_overlay.core.paths import resource_path, settings_file, user_data_dir
+from nightreign_overlay.core.runtime_diagnostics import event
 from nightreign_overlay.core.services import ServiceRegistry
 from nightreign_overlay.core.single_instance import SingleInstance
 from nightreign_overlay.meta import APP_AUTHOR, APP_ID, APP_NAME, APP_VERSION
@@ -60,6 +62,7 @@ class Application(QObject):
         self._qt_app = qt_app
         self._instance = instance
         self._args = args
+        self._started_at = time.monotonic()
         self._shut_down = False
         self._window_hidden_for_selection = False
 
@@ -78,6 +81,13 @@ class Application(QObject):
         # Apply the gameplay-tuned OpenCV thread cap before any plugins or worker threads start.
         _configure_opencv_threads(_opencv_thread_cap(efficiency_only))
 
+        self._cpu_scheduling = cpu_scheduling.value if cpu_scheduling else None
+        event(
+            "platform_ready",
+            backend=self.backend.name,
+            cpu_scheduling=self._cpu_scheduling,
+            efficiency_requested=efficiency_only,
+        )
         self._init_translations()
         apply_theme(self.config)
 
@@ -97,6 +107,7 @@ class Application(QObject):
         self.plugins.discover()
         self.plugins.load_all()
 
+        event("main_window_init")
         self.window = MainWindow(
             self.config,
             self.plugins,
@@ -105,6 +116,7 @@ class Application(QObject):
             self.services,
             cpu_scheduling=cpu_scheduling,
         )
+        self.window.aboutPage.runtime_snapshot = self.diagnostic_snapshot
         self.notices = DiagnosticNotices(self.window)
         self.events.subscribe(DiagnosticNotice, self.notices.add)
         self._recovery_stop_seen = set()
@@ -115,6 +127,49 @@ class Application(QObject):
         self.window.aboutPage.changelogRequested.connect(lambda: self.updates.check(history=True))
         self.tray = TrayIcon(self.window) if QSystemTrayIcon.isSystemTrayAvailable() else None
         self._connect_signals()
+
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        policy = self.overlays.foreground
+        overlays = []
+        for window in self.overlays.windows():
+            try:
+                overlays.append(window.diagnostic_snapshot())
+            except Exception as error:
+                overlays.append({"class": type(window).__name__, "snapshot_error": type(error).__name__})
+        return {
+            "cpu_scheduling": self._cpu_scheduling,
+            "pid": os.getpid(),
+            "uptime_s": round(time.monotonic() - self._started_at, 2),
+            "backend": self.backend.name,
+            "qt_platform": self._qt_app.platformName(),
+            "qt": qVersion(),
+            "pyqt": PYQT_VERSION_STR,
+            "opencv": cv2.__version__,
+            "opencv_threads": cv2.getNumThreads(),
+            "screens": [
+                {
+                    "primary": screen == self._qt_app.primaryScreen(),
+                    "geometry": screen.geometry().getRect(),
+                    "available": screen.availableGeometry().getRect(),
+                    "pixel_ratio": screen.devicePixelRatio(),
+                    "logical_dpi": screen.logicalDotsPerInch(),
+                }
+                for screen in self._qt_app.screens()
+            ],
+            "game": {
+                "supported": self.game_monitor.supported,
+                "open": self.game_monitor.is_window_open,
+                "foreground": self.game_monitor.is_foreground,
+                "detection_allowed": policy.detection_allowed,
+                "display_allowed": policy.display_allowed,
+                "input_allowed": policy.input_allowed,
+                "ui_active": policy.ui_active,
+            },
+            "overlays": overlays,
+            "debug_images": self.debug_images.diagnostic_snapshot(),
+            "settings": self.store.diagnostic_snapshot(),
+            **self.plugins.diagnostic_snapshot(),
+        }
 
     def _init_translations(self) -> None:
         language = resolve_language(self.config.language.value)
@@ -190,6 +245,8 @@ class Application(QObject):
         )
         self.game_monitor.start()
         self.plugins.start()
+        event("plugins_started", states={record.id: record.state for record in self.plugins.records()})
+        self.plugins.stateChanged.connect(self._record_plugin_state)
         if crash := latest_unshown_fatal_log(user_data_dir() / "crashes"):
             path, reason = crash
             self.notices.add(
@@ -229,12 +286,17 @@ class Application(QObject):
             self.window.show()
         self.updates.start(self.config.auto_check_updates.value)
 
+    def _record_plugin_state(self, plugin_id: str) -> None:
+        if not self._shut_down and (record := self.plugins.get(plugin_id)):
+            event("plugin_state", plugin=plugin_id, state=record.state)
+
     def quit(self) -> None:
         self.window.prepare_quit()
         self._shutdown()
         self._qt_app.quit()
 
     def restart(self) -> None:
+        event("restart")
         log.info("Restarting")
         self._shutdown()
         # Free the single instance key first, otherwise the new process would just activate this one.
@@ -252,6 +314,7 @@ class Application(QObject):
         if self._shut_down:
             return
         self._shut_down = True
+        event("shutdown_begin")
         self.notices.stop()
         self.updates.shutdown()
         self.plugins.shutdown()
@@ -260,6 +323,7 @@ class Application(QObject):
         if self.tray is not None:
             self.tray.hide()
         self.store.flush()
+        event("shutdown_complete")
         log.info("Shut down")
 
     def _hide_window_for_selection(self) -> None:
@@ -301,6 +365,7 @@ def _configure_opencv_threads(limit: int = _OPENCV_THREAD_LIMIT) -> None:
 
 
 def run(argv: Sequence[str], args: Namespace) -> int:
+    event("qt_init", qt=qVersion(), pyqt=PYQT_VERSION_STR, opencv=cv2.__version__)
     configure_taskbar_identity()
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     qt_app = QApplication(list(argv))
@@ -312,10 +377,15 @@ def run(argv: Sequence[str], args: Namespace) -> int:
 
     instance = SingleInstance(APP_ID)
     if not instance.acquire():
+        event("instance_not_acquired")
         log.info("Another instance is already running; asked it to show itself")
         return 0
 
     _configure_opencv_threads()
+    event("application_init")
     app = Application(qt_app, instance, args)
     app.start()
-    return qt_app.exec()
+    event("event_loop_start")
+    code = qt_app.exec()
+    event("event_loop_exit", code=code)
+    return code

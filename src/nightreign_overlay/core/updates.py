@@ -19,6 +19,7 @@ from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
 from nightreign_overlay.core.log import get_logger
+from nightreign_overlay.core.runtime_diagnostics import event
 from nightreign_overlay.meta import CNB_REPO, GITHUB_REPO
 
 CHECK_TIMEOUT = 10.0
@@ -233,12 +234,27 @@ def check_releases(timeout: float = CHECK_TIMEOUT) -> list[Release]:
     results: Queue = Queue()
 
     def probe(source: str) -> None:
+        started = time.monotonic()
+        event("update_probe", source=source)
         try:
             releases = fetch_releases(source, deadline)
+            event(
+                "update_response",
+                source=source,
+                releases=len(releases),
+                elapsed_ms=round((time.monotonic() - started) * 1000),
+            )
             if releases:
                 log.info("%s latest release: %s", SOURCE_NAMES[source], releases[0].tag)
             results.put((source, releases, "No stable releases since v1.0.1" if not releases else ""))
         except Exception as error:
+            event(
+                "update_probe_failed",
+                source=source,
+                error=type(error).__name__,
+                code=getattr(error, "code", None),
+                elapsed_ms=round((time.monotonic() - started) * 1000),
+            )
             log.debug("%s release check failed: %s", source.title(), error)
             results.put((source, None, str(error)))
 
@@ -253,6 +269,7 @@ def check_releases(timeout: float = CHECK_TIMEOUT) -> list[Release]:
             break
         received[source] = releases
         errors[source] = error
+    event("update_check_complete", timed_out=sorted(set(REPOSITORIES) - set(received)))
     available = [received[source] for source in REPOSITORIES if received.get(source)]
     if available:
         return max(
@@ -322,10 +339,15 @@ def download_release(
         raise ValueError("No Windows ZIP attached to this release")
     temporary = destination.with_name(destination.name + ".part")
     cancellation = cancellation or DownloadCancellation()
+    total = expected_size = 0
+    started = time.monotonic()
+    stage = "open"
+    event("download_begin", source=release.source)
     try:
         cancellation.check()
         request = Request(release.download_url, headers={"User-Agent": "NightreignOverlayHelper"})
         with cancellation.open(request) as response, temporary.open("wb") as output:
+            stage = "transfer"
             expected = response.headers.get("Content-Length")
             expected_size = int(expected) if expected else 0
             total = 0
@@ -340,11 +362,28 @@ def download_release(
             cancellation.check()
             if expected and total != int(expected):
                 raise OSError("Incomplete download")
+        stage = "validate"
         if not zipfile.is_zipfile(temporary):
             raise OSError("The download is not a ZIP archive")
         cancellation.check()
+        stage = "replace"
         temporary.replace(destination)
-    except Exception:
+        event(
+            "download_complete",
+            source=release.source,
+            bytes=total,
+            elapsed_ms=round((time.monotonic() - started) * 1000),
+        )
+    except Exception as error:
+        event(
+            "download_interrupted",
+            stage=stage,
+            error=type(error).__name__,
+            bytes=total,
+            expected=expected_size,
+            code=getattr(error, "code", None) or getattr(error, "errno", None),
+            elapsed_ms=round((time.monotonic() - started) * 1000),
+        )
         cancellation.check()
         raise
     finally:

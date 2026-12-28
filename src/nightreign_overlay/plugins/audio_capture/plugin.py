@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import QLabel, QWidget
 from qfluentwidgets import ComboBox, FluentIcon, SettingCard, isDarkTheme, qconfig
 
 from nightreign_overlay.core.notifications import DiagnosticNotice
+from nightreign_overlay.core.runtime_diagnostics import occasional_event
 from nightreign_overlay.plugin import Plugin, PluginKind, PluginManifest, SettingsScope
 from nightreign_overlay.plugins.audio_capture.api import AUDIO_SAMPLE_RATE, AudioCaptureApi, AudioCaptured
 from nightreign_overlay.plugins.audio_capture.config import DEFAULT_PROCESS, AudioCaptureConfig
@@ -129,6 +130,7 @@ class AudioCapturePlugin(Plugin):
         self._buffer = bytearray()
         self._status = "inactive"
         self._stream_id = 0
+        self._discontinuities = 0
         self._last_end: float | None = None
         self._peaks: tuple[float, ...] = ()
         self._next_log = 0.0
@@ -137,6 +139,20 @@ class AudioCapturePlugin(Plugin):
         self._retry = QTimer(self)
         self._retry.setSingleShot(True)
         self._retry.timeout.connect(self._start)
+
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        return {
+            "status": self._status,
+            "discontinuities": self._discontinuities,
+            "stream_id": self._stream_id,
+            "owners": sorted(self._owners),
+            "helper_pid": self._helper.processId() if self._helper else None,
+            "retry_pending": self._retry.isActive(),
+            "buffer_bytes": len(self._buffer),
+            "last_packet_age_ms": round((time.monotonic() - self._last_end) * 1000)
+            if self._last_end is not None
+            else None,
+        }
 
     def on_activate(self) -> None:
         self._active = True
@@ -219,6 +235,7 @@ class AudioCapturePlugin(Plugin):
         self._helper = helper
         self._status = "waiting"
         self._stream_id += 1
+        occasional_event("audio_capture_start", stream=self._stream_id, mode=self.config.mode.value)
         helper.readyReadStandardOutput.connect(lambda: self._receive_pcm(helper))
         helper.readyReadStandardError.connect(lambda: self._read_status(helper))
         helper.finished.connect(lambda code, _status: self._finished(helper, code))
@@ -245,6 +262,7 @@ class AudioCapturePlugin(Plugin):
             return
         line = bytes(helper.readAllStandardError()).decode(errors="replace").strip()
         if line == "ready":
+            occasional_event("audio_capture_ready", stream=self._stream_id, child_pid=helper.processId())
             self._status = "running"
         elif line and time.monotonic() >= self._next_log:
             self._next_log = time.monotonic() + 30
@@ -252,6 +270,7 @@ class AudioCapturePlugin(Plugin):
 
     def _error(self, helper: QProcess, error: QProcess.ProcessError) -> None:
         if helper is self._helper and error == QProcess.ProcessError.FailedToStart:
+            occasional_event("audio_capture_start_failed", stream=self._stream_id, error=error.name)
             details = helper.errorString()
             self._helper = None
             helper.deleteLater()
@@ -261,6 +280,13 @@ class AudioCapturePlugin(Plugin):
         if helper is not self._helper:
             return
         self._read_status(helper)
+        occasional_event(
+            "audio_capture_exit",
+            stream=self._stream_id,
+            code=code,
+            status=helper.exitStatus().name,
+            waiting_for_game=code == 2,
+        )
         self._helper = None
         helper.deleteLater()
         self._reset_stream()
@@ -327,6 +353,7 @@ class AudioCapturePlugin(Plugin):
             ticks, frames, flags = _PACKET.unpack_from(self._buffer, offset)
             if not 0 < frames <= AUDIO_SAMPLE_RATE:
                 self._stop()
+                occasional_event("audio_invalid_packet", frames=frames)
                 self._failure("Invalid audio capture packet size")
                 return
             start = offset + _PACKET.size
@@ -342,6 +369,13 @@ class AudioCapturePlugin(Plugin):
                 publish()
                 if helper is not self._helper:
                     return
+                self._discontinuities += 1
+                occasional_event(
+                    "audio_discontinuity",
+                    count=self._discontinuities,
+                    flags=flags,
+                    gap_ms=round((timestamp - last_end) * 1000),
+                )
                 self._stream_id += 1
             if not packets:
                 first_at = timestamp

@@ -194,9 +194,17 @@ def read_windows_application_errors() -> dict[str, object] | None:
             timeout=5,
         ).stdout
         events = _application_errors(ElementTree.fromstring(output))
-    except (OSError, subprocess.SubprocessError, ElementTree.ParseError):
+    except (OSError, subprocess.SubprocessError, ElementTree.ParseError) as error:
         # Event Log availability/permissions must not prevent exporting other diagnostics.
-        return {"status": "unavailable", "lookback_days": _WINDOWS_EVENT_DAYS, "events": []}
+        return {
+            "status": "unavailable",
+            "lookback_days": _WINDOWS_EVENT_DAYS,
+            "events": [],
+            "error": type(error).__name__,
+            "code": getattr(error, "returncode", None)
+            or getattr(error, "winerror", None)
+            or getattr(error, "errno", None),
+        }
     return {"status": "ok", "lookback_days": _WINDOWS_EVENT_DAYS, "events": events}
 
 

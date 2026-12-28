@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from zipfile import ZIP_STORED, ZipFile
 
@@ -248,3 +249,73 @@ def test_helper_file_disappearing_during_export_is_listed_as_skipped(tmp_path, m
     monkeypatch.setattr(ZipFile, "write", write)
     result = create_diagnostic_archive(tmp_path, tmp_path / "report.zip", "")
     assert result.skipped == ("p2p_helper/identity/status.json",)
+
+
+def test_partial_export_is_actionable_and_preserves_other_evidence(tmp_path, monkeypatch):
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "ok.log").write_bytes(b"ok")
+    locked = logs / "locked.log"
+    locked.touch()
+    blocked_dir = tmp_path / "debug"
+    blocked_dir.mkdir()
+    original_write = ZipFile.write
+    original_walk = diagnostics.os.walk
+
+    def write(archive, filename, *args, **kwargs):
+        if filename == locked:
+            raise PermissionError(13, "private", str(filename))
+        return original_write(archive, filename, *args, **kwargs)
+
+    def walk(directory, **kwargs):
+        if directory == blocked_dir:
+            kwargs["onerror"](PermissionError(13, "private", str(directory)))
+            return ()
+        return original_walk(directory, **kwargs)
+
+    monkeypatch.setattr(ZipFile, "write", write)
+    monkeypatch.setattr(diagnostics.os, "walk", walk)
+    report = create_diagnostic_archive(tmp_path, tmp_path / "result.zip", "", runtime={"bad": object()})
+    with ZipFile(report.path) as archive:
+        assert archive.testzip() is None
+        assert archive.read("logs/ok.log") == b"ok"
+        manifest = json.loads(archive.read("manifest.json"))
+        assert str(tmp_path) not in str(manifest)
+        assert manifest["source_groups"]["debug"]["status"] == "incomplete"
+        assert manifest["source_groups"]["logs"]["bytes"] == 2
+        assert {item["stage"] for item in manifest["issues"]} == {"scan", "read", "serialize"}
+        assert set(report.skipped) == {"logs/locked.log", "debug", "runtime.json"}
+
+
+def test_pre_zip_timestamp_does_not_block_export(tmp_path):
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    log = logs / "old.log"
+    log.write_bytes(b"still useful")
+    os.utime(log, (86400, 86400))
+    report = create_diagnostic_archive(tmp_path, tmp_path / "result.zip", "")
+    with ZipFile(report.path) as archive:
+        assert archive.read("logs/old.log") == b"still useful"
+        assert archive.getinfo("logs/old.log").date_time[0] == 1980
+
+
+def test_redirected_source_after_scan_is_not_read(tmp_path, monkeypatch):
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    log = logs / "app.log"
+    log.touch()
+    private = tmp_path / "private"
+    private.write_bytes(b"private")
+
+    def redirect():
+        log.unlink()
+        try:
+            log.symlink_to(private)
+        except OSError:
+            pytest.skip("symlink creation requires OS privileges")
+
+    monkeypatch.setattr(diagnostics, "read_windows_application_errors", redirect)
+    report = create_diagnostic_archive(tmp_path, tmp_path / "result.zip", "")
+    with ZipFile(report.path) as archive:
+        assert "logs/app.log" not in archive.namelist()
+        assert json.loads(archive.read("manifest.json"))["issues"][0]["stage"] == "changed"

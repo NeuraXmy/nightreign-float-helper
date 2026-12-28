@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import struct
 import threading
@@ -57,6 +58,14 @@ def test_dialog_exports_off_the_gui_thread_and_prevents_duplicate_submissions(qa
     original_export = diagnostic_export.create_diagnostic_archive
     started, release = threading.Event(), threading.Event()
     worker_threads = []
+    snapshot_threads = []
+    runtime = {"plugins": {"sample": {"active": True}}}
+
+    def runtime_snapshot():
+        snapshot_threads.append(QThread.currentThread())
+        return runtime
+
+    dialog.runtime_snapshot = runtime_snapshot
 
     def export(*args, **kwargs):
         worker_threads.append(QThread.currentThread())
@@ -72,6 +81,8 @@ def test_dialog_exports_off_the_gui_thread_and_prevents_duplicate_submissions(qa
         task = dialog._task
         spy = QSignalSpy(task.signals.finished)
         assert started.wait(2)
+        assert snapshot_threads == [qapp.thread()]
+        runtime["plugins"]["sample"]["active"] = False
         assert "master_volume" not in path.read_text(encoding="utf-8")
         config.master_volume.set(32)  # A setting changed after clicking export must not leak in.
         assert worker_threads[0] != qapp.thread()
@@ -91,6 +102,7 @@ def test_dialog_exports_off_the_gui_thread_and_prevents_duplicate_submissions(qa
     assert dialog.yesButton.isEnabled()
     assert dialog.cancelButton.isEnabled()
     with ZipFile(dialog._result.path) as archive:
+        assert json.loads(archive.read("runtime.json"))["plugins"]["sample"]["active"]
         assert archive.read("problem.txt").decode("utf-8") == "测试描述"
         assert archive.read(capture_log.relative_to(tmp_path).as_posix()) == capture_log.read_bytes()
         snapshot = yaml.safe_load(archive.read("settings.yaml"))
@@ -184,5 +196,26 @@ def test_export_automatically_includes_up_to_five_small_dumps(qapp, tmp_path):
         assert [name for name in archive.namelist() if name.endswith(".dmp")] == [
             f"crashes/native/nightreign-overlay-helper.exe.{pid}.dmp" for pid in range(6, 1, -1)
         ]
+    dialog.close()
+    parent.close()
+
+
+def test_snapshot_exceptions_do_not_block_feedback(qapp, tmp_path, monkeypatch, store):
+    def broken(*args, **kwargs):
+        raise RuntimeError("private context")
+
+    parent = QWidget()
+    dialog = diagnostic_export.DiagnosticExportDialog(parent, data_directory=tmp_path, store=store)
+    monkeypatch.setattr(store, "snapshot", broken)
+    dialog.runtime_snapshot = broken
+    dialog.descriptionEdit.setPlainText("survives")
+    dialog.yesButton.click()
+    _wait_for_export(qapp, dialog)
+    with ZipFile(dialog._result.path) as archive:
+        assert json.loads(archive.read("runtime.json")) == {
+            "snapshot_error": "RuntimeError",
+            "settings_snapshot_error": "RuntimeError",
+        }
+        assert archive.read("problem.txt") == b"survives"
     dialog.close()
     parent.close()

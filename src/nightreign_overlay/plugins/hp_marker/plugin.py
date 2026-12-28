@@ -85,6 +85,15 @@ class HpMarkerPlugin(Plugin):
         self._worker_generation: int | None = None
         self._completed.connect(self._on_completed, Qt.ConnectionType.QueuedConnection)
 
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        return {
+            "region": self._region.getRect() if self._region else None,
+            "generation": self._generation,
+            "busy": self._pending is not None,
+            "calibrating": self._calibrating,
+            "failures": self._detection_failures.count,
+        }
+
     def on_activate(self) -> None:
         self._detection_failures = FailureStreak(self.ctx.log, "HP detection")
         self._generation += 1

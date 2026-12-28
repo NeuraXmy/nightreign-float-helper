@@ -107,6 +107,10 @@ class Plugin(QObject):
     def on_deactivate(self) -> None:
         """Stop working and release resources not managed by the context."""
 
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        """Return cached, JSON-safe state on the GUI thread, without running detection or querying devices."""
+        return {}
+
     def create_settings_widget(self, parent: QWidget) -> QWidget | None:
         """Return the content of the "Settings" tab, or None if the plugin has no settings."""
         return None

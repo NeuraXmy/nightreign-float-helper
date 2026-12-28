@@ -122,6 +122,17 @@ class InputPlugin(Plugin):
         # Plugin pages are built before activation; their shortcut controls need this configuration API.
         self.ctx.provide(HotkeyApi, self._service)
 
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        return {
+            "keyboard_alive": self._keyboard_listener is not None and self._keyboard_listener.is_alive(),
+            "mouse_alive": self._mouse_listener is not None and self._mouse_listener.is_alive(),
+            "polling": self._joystick_timer.isActive(),
+            "controllers": len(self._joysticks),
+            "registered_actions": len(self._service._callbacks),
+            "poll_failures": self._poll_failures.count,
+            "initialization_failures": self._joystick_failures.count,
+        }
+
     def on_activate(self) -> None:
         if self.ctx.services.get(HotkeyApi) is None:
             self.ctx.provide(HotkeyApi, self._service)

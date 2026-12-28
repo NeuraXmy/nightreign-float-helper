@@ -48,6 +48,13 @@ class CrosshairOverlay(OverlayWindow):
         config.opacity.valueChanged.connect(window.opacity.set)
         self._apply_enabled(config.enabled.value)
 
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        return {
+            **super().diagnostic_snapshot(),
+            "tracking": self._timer.isActive(),
+            "center": [self._center.x(), self._center.y()] if self._center is not None else None,
+        }
+
     def paint_overlay(self, painter: QPainter) -> None:
         size = self.base_size.width()
         offset = size / 2 - 1

@@ -116,6 +116,14 @@ class ArtTimerPlugin(Plugin):
                 lambda seconds, role=role: self._update_loop_fade(role, seconds)
             )
 
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        return {
+            "active": self._art_started is not None,
+            "detection_pending": self._detect_timer.isActive(),
+            "undertaker_active": self._undertaker_active,
+            "calibrating": self._calibrating,
+        }
+
     def on_activate(self) -> None:
         self._detector = ArtDetector(self.ctx.resource("icons"))
         if missing := self._detector.missing():

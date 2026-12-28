@@ -6,7 +6,10 @@ import json
 import logging
 import ntpath
 import os
+import re
 import sys
+import threading
+import time
 from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -14,6 +17,8 @@ from pathlib import Path
 _logger = logging.getLogger("nightreign_overlay.diagnostics.events")
 _logger.propagate = False
 _snapshots: set[str] = set()
+_recent: dict[str, tuple[float, int]] = {}
+_lock = threading.Lock()
 
 
 def setup_events(directory: Path) -> None:
@@ -21,6 +26,7 @@ def setup_events(directory: Path) -> None:
         _logger.removeHandler(handler)
         handler.close()
     _snapshots.clear()
+    _recent.clear()
     _logger.setLevel(logging.INFO)
     _logger.addHandler(
         RotatingFileHandler(
@@ -33,7 +39,36 @@ def event(kind: str, **fields: object) -> None:
     if not _logger.handlers:
         return
     context = {"utc": datetime.now(UTC).isoformat(), "pid": os.getpid(), "event": kind}
-    _logger.info(json.dumps({**context, **fields}, separators=(",", ":")))
+    try:
+        _logger.info(json.dumps({**context, **fields}, separators=(",", ":"), allow_nan=False))
+    except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+        # Never turn an optional diagnostic into an application failure.
+        return
+
+
+def occasional_event(kind: str, *, bucket: str = "", **fields: object) -> None:
+    """Bound repeated worker failures and rapidly alternating states by event category."""
+    if not _logger.handlers:
+        return
+    key = kind + "/" + bucket
+    now = time.monotonic()
+    with _lock:
+        previous, skipped = _recent.get(key, (float("-inf"), 0))
+        if now - previous < 30:
+            _recent[key] = previous, skipped + 1
+            return
+        _recent[key] = now, 0
+    event(kind, suppressed=skipped, **fields)
+
+
+def helper_error(kind: str, data: bytes) -> None:
+    """Extract only .NET exception identifiers and HRESULTs from the helper's private stream."""
+    if not data:
+        return
+    text = data[:4096].decode("utf-8", errors="replace")
+    exceptions = re.findall(r"\b(?:System\.)?[A-Za-z.]{1,96}Exception\b", text)
+    codes = re.findall(r"\b0[xX][0-9a-fA-F]{8}\b", text)
+    occasional_event(kind, bytes_read=len(data), exceptions=exceptions[:4], codes=codes[:4])
 
 
 def module_origin(path: str, executable: str) -> str:

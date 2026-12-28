@@ -151,7 +151,7 @@ settings:
     success: '{count} 件を書き出しました。ZIPを {email} へ送信してください。送信できない場合は拡張子を .txt に変更してください。
 
       {path}'
-    skipped: 処理中に削除された {count} 件は含まれません。詳細はmanifest.jsonを確認してください
+    skipped: "診断情報を {count} 件収集できませんでした。詳細は manifest.json をご確認ください。"
     open_directory: 保存先を開く
     close: 閉じる
   restart:

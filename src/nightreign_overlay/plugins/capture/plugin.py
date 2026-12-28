@@ -27,9 +27,11 @@ from PyQt6.QtGui import QImage, QPainter
 from PyQt6.QtWidgets import QApplication, QWidget
 from qfluentwidgets import FluentIcon, InfoBar, InfoBarPosition
 
+from nightreign_overlay.core.failure_streak import FailureStreak
 from nightreign_overlay.core.game_window import ForegroundPolicy
 from nightreign_overlay.core.i18n import tr as core_tr
 from nightreign_overlay.core.notifications import DiagnosticNotice
+from nightreign_overlay.core.runtime_diagnostics import occasional_event
 from nightreign_overlay.core.screens import capture_origin
 from nightreign_overlay.platforms import PlatformBackend
 from nightreign_overlay.plugin import Plugin, PluginKind, PluginManifest, SettingsScope
@@ -151,6 +153,7 @@ class CapturePlugin(Plugin):
         # The stream keeps at most one grab in flight; ticks arriving meanwhile are dropped.
         self._stream_request: int | None = None
         self._callbacks: dict[int, FrameCallback] = {}
+        self._callback_failures = FailureStreak(self.ctx.log, "Capture callback")
         self._game_window = None
         self._capture_status = "inactive"
         self._permission_denied = False
@@ -174,6 +177,13 @@ class CapturePlugin(Plugin):
         self._capture_method = method if status == "running" else None
         if changed:
             self._capture_status = status
+            occasional_event(
+                f"capture_{status}",
+                method=self._capture_method,
+                mode=self.config.mode.value,
+                generation=self._generation,
+                owners=sorted(self._stream_owners),
+            )
             self.statusChanged.emit(status)
 
     @property
@@ -183,6 +193,29 @@ class CapturePlugin(Plugin):
     @property
     def latest_frame(self) -> FrameCaptured | None:
         return self._latest_frame
+
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        frame = self._latest_frame
+        return {
+            "status": self._capture_status,
+            "method": self._capture_method,
+            "testing": self._capture_testing,
+            "owners": dict(self._stream_owners),
+            "permission_denied": self._permission_denied,
+            "worker_running": self._thread is not None and self._thread.isRunning(),
+            "stream_pending": self._stream_request is not None,
+            "callbacks": len(self._callbacks),
+            "requests": self._last_request,
+            "generation": self._generation,
+            "frame": {
+                "age_ms": round((time.monotonic() - frame.captured_at) * 1000),
+                "size": [frame.image.width(), frame.image.height()],
+                "origin": [frame.image.offset().x(), frame.image.offset().y()],
+                "hdr": frame.hdr,
+            }
+            if frame
+            else None,
+        }
 
     def on_activate(self) -> None:
         if self.ctx.services.get(CaptureSetupApi) is None:
@@ -393,8 +426,10 @@ class CapturePlugin(Plugin):
             return
         try:
             callback(frame)
-        except Exception:
-            self.ctx.log.exception("Capture callback %r failed", callback)
+        except Exception as error:
+            self._callback_failures.failed(getattr(callback, "__qualname__", type(callback).__name__), error)
+        else:
+            self._callback_failures.recovered()
 
     # -- capture thread -------------------------------------------------------------------------
 
@@ -410,6 +445,7 @@ class CapturePlugin(Plugin):
 
     @pyqtSlot(int)
     def _on_capture_failed(self, generation: int) -> None:
+        occasional_event("capture_failed", mode=self.config.mode.value, generation=generation)
         if generation == self._generation and self.config.collection_enabled.value:
             self._notify_capture_failure("capture_failed")
 

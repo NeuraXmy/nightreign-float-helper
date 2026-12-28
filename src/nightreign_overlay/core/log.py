@@ -13,12 +13,12 @@ from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from types import TracebackType
 
-from nightreign_overlay.core.runtime_diagnostics import setup_events
+from nightreign_overlay.core.runtime_diagnostics import event, setup_events
 
 ROOT_LOGGER_NAME = "nightreign_overlay"
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 
-_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+_FORMAT = "%(asctime)s [%(process)d:%(threadName)s] [%(levelname)s] %(name)s: %(message)s"
 
 
 def get_logger(name: str) -> logging.Logger:
@@ -61,10 +61,12 @@ def _install_exception_hooks() -> None:
         if issubclass(exc_type, KeyboardInterrupt):
             sys.__excepthook__(exc_type, exc, tb)
             return
+        event("uncaught_exception", error=exc_type.__name__, thread=threading.get_native_id())
         log.critical("Uncaught exception", exc_info=(exc_type, exc, tb))
 
     def thread_excepthook(args: threading.ExceptHookArgs) -> None:
         if args.exc_value is not None:
+            event("uncaught_thread_exception", error=args.exc_type.__name__, thread=threading.get_native_id())
             log.critical(
                 "Uncaught exception in thread %s",
                 args.thread.name if args.thread else "?",

@@ -9,6 +9,7 @@ from pathlib import Path
 from PyQt6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, pyqtSignal
 
 from nightreign_overlay.core.log import get_logger
+from nightreign_overlay.core.runtime_diagnostics import event, helper_error, occasional_event
 from nightreign_overlay.plugins.p2p_latency.models import (
     JsonLineBuffer,
     P2PPeer,
@@ -158,10 +159,19 @@ class P2PService(QObject):
             self._set_status("disabled", "联机信息已关闭")
 
     def _on_started(self) -> None:
+        occasional_event("p2p_started", child_pid=self.process.processId(), attempt=self._restart_attempt)
         log.debug("P2P helper started: pid=%d args=%s", self.process.processId(), self.process.arguments())
         self._set_status("helper_started", "联机组件已启动")
 
     def _on_finished(self, exit_code: int, _exit_status: QProcess.ExitStatus) -> None:
+        self._read_stderr()
+        occasional_event(
+            "p2p_exit",
+            code=exit_code,
+            status=_exit_status.name,
+            expected=self._stopping or not self.enabled,
+            state=self.status.state,
+        )
         self._clear_peers()
         if self._stopping or not self.enabled:
             return
@@ -173,6 +183,7 @@ class P2PService(QObject):
     def _on_process_error(self, process_error: QProcess.ProcessError) -> None:
         if self._stopping or not self.enabled:
             return
+        occasional_event("p2p_process_error", error=process_error.name, attempt=self._restart_attempt)
         if self._restart_attempt == 0:
             log.warning("P2P helper process error: %s", process_error.name)
         self._set_status("helper_error", f"联机组件错误：{process_error.name}")
@@ -185,6 +196,9 @@ class P2PService(QObject):
         if self.restart_timer.isActive() or self._stopping or not self.enabled:
             return
         self._restart_attempt += 1
+        occasional_event(
+            "p2p_retry", attempt=self._restart_attempt, delay_ms=restart_delay_ms(self._restart_attempt)
+        )
         if self._restart_attempt >= 3:
             self._report_unavailable()
         self.restart_timer.start(restart_delay_ms(self._restart_attempt))
@@ -212,6 +226,7 @@ class P2PService(QObject):
                     # A snapshot proves that SteamAPI initialization and one complete
                     # polling cycle succeeded, so the previous crash streak is over.
                     if self._restart_attempt:
+                        event("p2p_recovered", attempts=self._restart_attempt)
                         log.info("P2P helper recovered after %d restart attempts", self._restart_attempt)
                         self._restart_attempt = 0
                     self._unavailable_reported = False
@@ -220,13 +235,12 @@ class P2PService(QObject):
                     self.snapshotReceived.emit(tuple(self.peers))
             except Exception as exc:
                 if self._last_protocol_error is None:
+                    occasional_event("p2p_protocol_error", error=type(exc).__name__, length=len(line))
                     log.warning("Ignored invalid P2P helper message: %s", type(exc).__name__)
                     self._last_protocol_error = type(exc)
 
     def _read_stderr(self) -> None:
-        message = bytes(self.process.readAllStandardError()).decode("utf-8", errors="replace").strip()
-        if message:
-            log.debug("P2P helper stderr: %s", message)
+        helper_error("p2p_stderr", bytes(self.process.readAllStandardError()))
 
     def _set_status(self, state: str, message: str, etw_state: str | None = None) -> None:
         status = P2PStatus(
@@ -238,7 +252,15 @@ class P2PService(QObject):
         if status == self.status:
             return
         if status.state != self.status.state or status.etw_state != self.status.etw_state:
-            log.debug("P2P helper status: state=%s etw=%s", status.state, status.etw_state)
+            state_code, etw_code = status.diagnostic_codes()
+            occasional_event(
+                "p2p_state",
+                bucket=f"{state_code}/{etw_code}",
+                state=state_code,
+                etw=etw_code,
+                peers=status.peer_count,
+            )
+            log.debug("P2P helper status: state=%s etw=%s", state_code, etw_code)
         self.status = status
         self.status_changed.emit(status)
 

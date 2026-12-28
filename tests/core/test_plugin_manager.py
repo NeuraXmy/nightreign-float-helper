@@ -337,3 +337,16 @@ def test_load_failure_releases_resources_and_enable_retries(store, qapp, fail_co
     assert received == ["recovered"]
     manager.shutdown()
     assert cleaned == [True, True]
+
+
+def test_plugin_snapshots_are_detached_and_isolated(make_manager, calls):
+    manager = make_manager(make_plugin("good", calls), make_plugin("bad", calls))
+    manager.start()
+    original = {"items": [1]}
+    manager.get("good").plugin.diagnostic_snapshot = lambda: original
+    manager.get("bad").plugin.diagnostic_snapshot = lambda: {"not_json": object()}
+    result = manager.diagnostic_snapshot()["plugins"]
+    original["items"].clear()
+    assert result["good"]["runtime"] == {"items": [1]}
+    assert result["bad"]["snapshot_error"] == "TypeError"
+    manager.shutdown()

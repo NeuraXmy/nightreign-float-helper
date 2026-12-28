@@ -10,6 +10,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, pyqtSignal
 
+from nightreign_overlay.core.runtime_diagnostics import event, helper_error
 from nightreign_overlay.core.steam import current_steam_account, valid_steam_id
 from nightreign_overlay.plugins.p2p_latency.api import P2PStateChanged, PeerSnapshot, helper_path
 from nightreign_overlay.plugins.steam_recovery.api import recovery_directory
@@ -74,7 +75,7 @@ class CommendationService(QObject):
         self.process.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
         self.process.started.connect(self._write_request)
         self.process.readyReadStandardOutput.connect(self._read_response)
-        self.process.readyReadStandardError.connect(lambda: self.process.readAllStandardError())
+        self.process.readyReadStandardError.connect(self._read_errors)
         self.process.finished.connect(self._finished)
         self.process.errorOccurred.connect(self._error)
         self.timeout = QTimer(self)
@@ -179,22 +180,29 @@ class CommendationService(QObject):
         self.process.setProgram(str(helper))
         self.process.setArguments(["--commend"])
         self.process.setWorkingDirectory(str(helper.parent))
+        event("commendation_start")
         self.process.start()
         self.timeout.start(110_000)
         self.tick()
 
     def _write_request(self) -> None:
+        event("commendation_started", child_pid=self.process.processId())
         self.process.write((json.dumps(self._request, ensure_ascii=False) + "\n").encode("utf-8"))
         self.process.closeWriteChannel()
+
+    def _read_errors(self) -> None:
+        helper_error("commendation_stderr", bytes(self.process.readAllStandardError()))
 
     def _read_response(self) -> None:
         self._response.extend(bytes(self.process.readAllStandardOutput()))
         if len(self._response) > 16_384:
+            event("commendation_response_oversized")
             self.process.kill()
             del self._response[16_384:]
 
     def _finished(self, *_args) -> None:
         self.timeout.stop()
+        self._read_errors()
         self._read_response()
         state = "unknown"
         reason = "invalid_worker_response"
@@ -208,6 +216,15 @@ class CommendationService(QObject):
         except (ValueError, KeyError, TypeError):
             pass
         if self.busy:
+            event(
+                "commendation_exit",
+                state=state,
+                reason=reason,
+                stopped=self._stopped,
+                code=self.process.exitCode(),
+                status=self.process.exitStatus().name,
+                response_bytes=len(self._response),
+            )
             logger.info("Steam commendation result: state=%s reason=%s", state, reason)
             self.feedback[self.busy] = state
             if not self._stopped and state in {"error", "precondition", "rejected", "unknown"}:
@@ -217,10 +234,12 @@ class CommendationService(QObject):
         self.tick()
 
     def _timed_out(self) -> None:
+        event("commendation_timeout")
         logger.info("Steam commendation worker timed out")
         self.process.kill()
 
     def _error(self, error) -> None:
+        event("commendation_process_error", error=error.name, stopped=self._stopped)
         if error == QProcess.ProcessError.FailedToStart:
             logger.info("Steam commendation worker failed to start")
             self.timeout.stop()

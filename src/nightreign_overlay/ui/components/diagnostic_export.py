@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -23,6 +25,7 @@ from nightreign_overlay.core.diagnostics import DiagnosticArchive, create_diagno
 from nightreign_overlay.core.i18n import tr
 from nightreign_overlay.core.log import get_logger
 from nightreign_overlay.core.paths import user_data_dir
+from nightreign_overlay.core.runtime_diagnostics import event
 from nightreign_overlay.plugins.map_detect.issue_reports import list_issue_reports
 from nightreign_overlay.plugins.steam_recovery.api import recovery_directory
 
@@ -41,19 +44,25 @@ class _ExportTask(QRunnable):
         description: str,
         attachments: tuple[Path, ...],
         settings: dict[str, Any] | None,
+        runtime: dict[str, object] | None,
     ) -> None:
         super().__init__()
         self.signals = _ExportSignals()
         self._arguments = directory, destination, description, attachments, recovery_directory()
         self._settings = settings
+        self._runtime = runtime
 
     def run(self) -> None:
         try:
-            result = create_diagnostic_archive(*self._arguments, settings=self._settings)
+            result = create_diagnostic_archive(
+                *self._arguments, settings=self._settings, runtime=self._runtime
+            )
         except Exception as error:
+            event("export_failed", error=type(error).__name__, code=getattr(error, "errno", None))
             log.exception("Failed to export diagnostic archive")
             self.signals.finished.emit(None, str(error))
         else:
+            event("export_complete", files=result.file_count, skipped=len(result.skipped))
             self.signals.finished.emit(result, "")
 
 
@@ -64,6 +73,7 @@ class DiagnosticExportDialog(MessageBoxBase):
         super().__init__(parent)
         self._directory = data_directory if data_directory is not None else user_data_dir()
         self._store = store
+        self.runtime_snapshot: Callable[[], dict[str, object]] | None = None
         self._task: _ExportTask | None = None
         self._result: DiagnosticArchive | None = None
         self._attachments: list[Path] = []
@@ -149,12 +159,31 @@ class DiagnosticExportDialog(MessageBoxBase):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._result.path.parent)))
             return False
         destination = self._directory / "reports" / f"diagnostics_{datetime.now():%Y%m%d_%H%M%S_%f}.zip"
+        event("export_begin", attachments=len(self._attachments))
+        settings = None
+        settings_error = None
+        if self._store is not None:
+            try:
+                settings = self._store.snapshot(include_unknown=False)
+            except Exception as error:
+                settings_error = type(error).__name__
+                event("settings_snapshot_failed", error=settings_error)
+        runtime = None
+        if self.runtime_snapshot is not None:
+            try:
+                runtime = deepcopy(self.runtime_snapshot())
+            except Exception as error:
+                runtime = {"snapshot_error": type(error).__name__}
+                event("runtime_snapshot_failed", error=type(error).__name__)
+        if settings_error:
+            runtime = {**(runtime or {}), "settings_snapshot_error": settings_error}
         self._task = _ExportTask(
             self._directory,
             destination,
             self.descriptionEdit.toPlainText(),
             tuple(self._attachments),
-            self._store.snapshot(include_unknown=False) if self._store is not None else None,
+            settings,
+            runtime,
         )
         self._task.signals.finished.connect(self._on_finished)
         self._set_busy(True)

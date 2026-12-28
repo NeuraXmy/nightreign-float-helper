@@ -182,6 +182,18 @@ class DayTimerPlugin(Plugin):
         self._clock.setInterval(100)
         self._clock.timeout.connect(self._update_timer)
 
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        return {
+            "day": self.day,
+            "phase": self.phase.name if self.phase is not None else None,
+            "clock_active": self._clock.isActive(),
+            "last_source": self._last_detection_source,
+            "image_stream": self._image_stream is not None,
+            "audio_stream": self._audio_stream is not None,
+            "audio_detector": self._audio_detector is not None,
+            "calibrating": self._calibrating,
+        }
+
     def on_activate(self) -> None:
         self._detector = DayDetector(self.ctx.resource("templates"))
         self._check_templates(self.config.language.value)

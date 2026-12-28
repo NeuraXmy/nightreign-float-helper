@@ -26,6 +26,7 @@ from qfluentwidgets import (
 
 from nightreign_overlay.core.log import get_logger
 from nightreign_overlay.core.paths import user_data_dir
+from nightreign_overlay.core.runtime_diagnostics import event
 from nightreign_overlay.plugins.capture.api import CaptureSetupApi
 from nightreign_overlay.plugins.capture.config import CAPTURE_MODES, CaptureConfig
 
@@ -220,6 +221,7 @@ class CaptureSetupController(QObject, CaptureSetupApi):
         ):
             return
         self.config.detection_prompted.set(True)
+        event("benchmark_begin", geometry=geometry)
         self._logged_modes.clear()
         self.report_path = None
         if sys.platform != "win32":
@@ -289,12 +291,14 @@ class CaptureSetupController(QObject, CaptureSetupApi):
             self._fail("validation")
             return
         self.active = False
+        event("benchmark_complete", mode=mode, tested=len(self._logged_modes))
         self.config.mode.set(mode)
         self.status = self.tr("detection.success")
         log.info("Capture benchmark selected fixed method: %s", mode)
         self._complete()
 
     def _fail(self, reason: str) -> None:
+        event("benchmark_failed", reason=reason, tested=len(self._logged_modes))
         log.warning("Capture setup failed (%s); falling back to mss", reason)
         self.active = False
         self.config.mode.set("mss")

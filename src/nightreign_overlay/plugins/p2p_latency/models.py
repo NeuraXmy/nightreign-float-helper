@@ -27,6 +27,26 @@ class P2PStatus:
     peer_count: int = 0
     etw_state: str = "disabled"
 
+    def diagnostic_codes(self) -> tuple[str, str]:
+        states = {
+            "disabled",
+            "helper_missing",
+            "helper_error",
+            "helper_started",
+            "helper_restarting",
+            "waiting_for_game",
+            "game_exited",
+            "admin_required",
+            "steam_ready",
+            "runtime_error",
+            "steam_api_error",
+        }
+        etw = {"disabled", "waiting", "starting", "ready", "admin_required", "error"}
+        return (
+            self.state if self.state in states else "unknown",
+            self.etw_state if self.etw_state in etw else "unknown",
+        )
+
     @property
     def game_running(self) -> bool:
         return self.state not in {

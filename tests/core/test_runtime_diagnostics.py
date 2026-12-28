@@ -88,3 +88,44 @@ def test_windows_module_versions_and_current_process_elevation():
     assert version and len(version.split(".")) == 4
     assert isinstance(windows_processes.process_elevated(os.getpid()), bool)
     assert windows_processes.process_elevated(0) is None
+
+
+def test_private_helper_stream_is_summarized_and_rate_limited(events, monkeypatch):
+    now = [10.0]
+    monkeypatch.setattr(runtime, "time", type("Clock", (), {"monotonic": lambda: now[0]}))
+    for _ in range(101):
+        runtime.helper_error("helper", b"private-path System.IO.IOException 0x80070005 private-id")
+    now[0] += 30
+    runtime.helper_error("helper", b"private-id")
+    runtime.event("bad_data", invalid=float("nan"))
+    data = events.read_text()
+    assert "private" not in data
+    first, second = map(json.loads, data.splitlines())
+    assert first["exceptions"] == ["System.IO.IOException"]
+    assert first["codes"] == ["0x80070005"]
+    assert second["suppressed"] == 100
+
+
+def test_event_bus_preserves_failure_counts_without_logging_payload(events, qapp, caplog):
+    from nightreign_overlay.core.events import EventBus
+
+    bus = EventBus()
+    delivered = []
+
+    def subscriber(value):
+        if value:
+            raise RuntimeError("bad state")
+
+    bus.subscribe(str, subscriber)
+    bus.subscribe(str, delivered.append)
+    with caplog.at_level("INFO"):
+        for _ in range(50):
+            bus.publish("private-payload")
+        bus.publish("")
+    assert len(delivered) == 51
+    assert sum(record.exc_info is not None for record in caplog.records) == 1
+    data = events.read_text()
+    assert "private-payload" not in data + caplog.text
+    failed, recovered = map(json.loads, data.splitlines())
+    assert failed["error"] == "RuntimeError"
+    assert recovered["attempts"] == 50

@@ -87,6 +87,16 @@ class P2PLatencyPlugin(Plugin):
         self._window: P2POverlay | None = None
         self._status = P2PStatus("disabled", self.ctx.tr("status.disabled"))
 
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        state, etw = self._status.diagnostic_codes()
+        return {
+            "state": state,
+            "etw": etw,
+            "peers": len(self._service.peers) if self._service else 0,
+            "helper_pid": self._service.process.processId() if self._service else None,
+            "restart_pending": bool(self._service and self._service.restart_timer.isActive()),
+        }
+
     def on_activate(self) -> None:
         if sys.platform == "win32" and not self.ctx.services.require(PlatformBackend).is_admin():
             message = self.ctx.tr("status.admin_required")

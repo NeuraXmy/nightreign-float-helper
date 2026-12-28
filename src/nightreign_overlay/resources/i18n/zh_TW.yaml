@@ -155,7 +155,7 @@ settings:
     success: '已匯出 {count} 個檔案。請將 ZIP 寄至 {email}；若無法傳送，可將副檔名改為 .txt 再寄送。
 
       {path}'
-    skipped: 有 {count} 個檔案在打包時已被清除，未納入壓縮檔；詳見 manifest.json
+    skipped: "有 {count} 項診斷資料未能收集，詳見 manifest.json。"
     open_directory: 開啟所在目錄
     close: 關閉
   restart:

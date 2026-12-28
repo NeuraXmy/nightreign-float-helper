@@ -164,6 +164,22 @@ class MapDetectPlugin(Plugin):
         self._issue_captured_at: float | None = None
         self._issue_recognized_at: datetime | None = None
 
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        return {
+            "game_version": self._game_version,
+            "busy": self._busy,
+            "generation": self._generation,
+            "stage": self._pending_job.stage if self._pending_job else None,
+            "calibrating": self._calibrating,
+            "region": self._region.getRect() if self._region else None,
+            "full_map": self._current_is_full_map,
+            "map_visible": self._map_overlay_visible,
+            "manual_filtering": self._manual_filtering,
+            "manual_capture": self._manual_capture_in_progress,
+            "last_pattern": self._issue_pattern_id,
+            "failures": self._detection_failures.count,
+        }
+
     def on_activate(self) -> None:
         self._detection_failures = FailureStreak(self.ctx.log, "Map detection")
         self._active = True

@@ -125,6 +125,13 @@ class RainTimerPlugin(Plugin):
         self._clock.setInterval(100)
         self._clock.timeout.connect(self._update_timer)
 
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        return {
+            "active": self._started is not None,
+            "calibrating": self._calibrating,
+            "clock_active": self._clock.isActive(),
+        }
+
     def on_activate(self) -> None:
         region = self.ctx.services.require(RegionApi).region(_REGION_KEY)
         self.ctx.log.info(

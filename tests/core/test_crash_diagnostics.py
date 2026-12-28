@@ -162,6 +162,8 @@ def test_windows_errors_are_optional_and_query_failure_is_distinguishable(monkey
     monkeypatch.setattr(crashes.sys, "platform", "win32")
     assert crashes.read_windows_application_errors() == {
         "status": "unavailable",
+        "error": "TimeoutExpired",
+        "code": None,
         "lookback_days": 14,
         "events": [],
     }

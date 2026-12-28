@@ -245,6 +245,17 @@ class OverlayWindow(QWidget):
         self._requested = True
         self.update_visibility()
 
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        return {
+            "class": type(self).__name__,
+            "requested": self._requested,
+            "visible": self.isVisible(),
+            "transparent": self.transparent_mode,
+            "geometry": self.geometry().getRect(),
+            "scale": self.scale_factor,
+            "opacity": self.windowOpacity(),
+        }
+
     def hide_overlay(self) -> None:
         self._requested = False
         self.update_visibility()

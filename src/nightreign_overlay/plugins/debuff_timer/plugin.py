@@ -72,6 +72,15 @@ class DebuffTimerPlugin(Plugin):
         self._clock.setInterval(100)
         self._clock.timeout.connect(self._tick)
 
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        return {
+            "streaming": self._streaming,
+            "level": self._level,
+            "pending": self._pending,
+            "calibrating": self._calibrating,
+            "failures": self._check_failures.count,
+        }
+
     def on_activate(self) -> None:
         self._check_failures = FailureStreak(self.ctx.log, "Status meter check")
         self._detector = DebuffDetector(self.ctx.resource("icons"))

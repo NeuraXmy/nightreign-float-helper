@@ -9,6 +9,7 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from nightreign_overlay.core.app_config import AppConfig
 from nightreign_overlay.core.events import EventBus
 from nightreign_overlay.core.log import get_logger
+from nightreign_overlay.core.runtime_diagnostics import event
 from nightreign_overlay.meta import GAME_WINDOW_TITLE
 from nightreign_overlay.platforms import PlatformBackend
 
@@ -75,11 +76,13 @@ class GameWindowMonitor(QObject):
         window_open = self._backend.game_window_exists(self._title)
         if window_open != self._window_open:
             self._window_open = window_open
+            event("game_window", open=window_open)
             self.windowChanged.emit(window_open)
         title = self._backend.foreground_window_title()
         foreground = title is not None and self._title in title.lower()
         if foreground != self._foreground:
             self._foreground = foreground
+            event("game_foreground", foreground=foreground)
             self.foregroundChanged.emit(foreground)
             self._events.publish(GameForegroundChanged(foreground))
 

@@ -63,6 +63,13 @@ class CommendationPlugin(Plugin):
         self._window = None
         self._status = "idle"
 
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        return {
+            "status": self._status,
+            "busy": bool(self._service and self._service.busy),
+            "reviews": len(self._service.reviews) if self._service else 0,
+        }
+
     def on_activate(self) -> None:
         window = CommendationOverlay(
             self.ctx.services.require(OverlayManager), self.overlay_config, self.ctx.tr

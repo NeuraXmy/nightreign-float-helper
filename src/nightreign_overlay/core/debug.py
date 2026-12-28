@@ -16,7 +16,9 @@ from PIL import Image
 from PyQt6.QtGui import QImage
 
 from nightreign_overlay.core.config import ConfigItem
+from nightreign_overlay.core.failure_streak import FailureStreak
 from nightreign_overlay.core.images import write_cv2_image
+from nightreign_overlay.core.log import get_logger
 from nightreign_overlay.core.paths import user_data_dir
 
 DEFAULT_KEEP = 10
@@ -56,6 +58,21 @@ class DebugImageService(DebugImageApi):
         self._pending: set[Future] = set()
         self._pending_bytes = 0
         self._directory = user_data_dir() / "debug"
+        self._writes = 0
+        self._errors = 0
+        self._dropped = 0
+        self._failures = FailureStreak(get_logger(__name__), "Debug image storage")
+
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        with self._lock:
+            return {
+                "enabled": self._enabled.value,
+                "written": self._writes,
+                "errors": self._errors,
+                "queue_drops": self._dropped,
+                "pending": len(self._pending),
+                "pending_bytes": self._pending_bytes,
+            }
 
     def save(
         self,
@@ -72,11 +89,10 @@ class DebugImageService(DebugImageApi):
         now = time.monotonic()
         size = _image_bytes(image)
         with self._lock:
-            if (
-                self._closed
-                or len(self._pending) >= MAX_PENDING_IMAGES
-                or self._pending_bytes + size > MAX_PENDING_BYTES
-            ):
+            if self._closed:
+                return False
+            if len(self._pending) >= MAX_PENDING_IMAGES or self._pending_bytes + size > MAX_PENDING_BYTES:
+                self._dropped += 1
                 return False
             previous = self._last_saved.get(name)
             if previous is not None and now - previous < max(0.0, cooldown_seconds):
@@ -123,10 +139,14 @@ class DebugImageService(DebugImageApi):
                     json.dumps(_json_safe(meta), ensure_ascii=False, indent=2), encoding="utf-8"
                 )
             self._prune(directory, keep)
-        except Exception:
-            # Diagnostics must never affect detection.  Avoid importing the logging stack here to keep
-            # this small service usable during application shutdown as well.
-            return
+        except Exception as error:
+            with self._lock:
+                self._errors += 1
+            self._failures.failed(name, error)
+        else:
+            with self._lock:
+                self._writes += 1
+            self._failures.recovered()
 
     @staticmethod
     def _prune(directory: Path, keep: int) -> None:
@@ -159,7 +179,9 @@ def _copy_image(image: QImage | Image.Image | np.ndarray) -> QImage | Image.Imag
 
 def _write_jpeg(path: Path, image: QImage | Image.Image | np.ndarray) -> None:
     if isinstance(image, QImage):
-        image.convertToFormat(QImage.Format.Format_RGB888).save(str(path), "JPG", DEFAULT_JPEG_QUALITY)
+        rgb = image.convertToFormat(QImage.Format.Format_RGB888)
+        if not rgb.save(str(path), "JPG", DEFAULT_JPEG_QUALITY):
+            raise OSError("Qt could not encode or write the debug image")
         return
     if isinstance(image, Image.Image):
         image.convert("RGB").save(path, "JPEG", quality=DEFAULT_JPEG_QUALITY, optimize=True)

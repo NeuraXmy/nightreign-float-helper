@@ -18,6 +18,7 @@ from pathlib import Path
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 from nightreign_overlay.core.log import get_logger
+from nightreign_overlay.core.runtime_diagnostics import occasional_event
 from nightreign_overlay.core.steam import valid_steam_id
 from nightreign_overlay.plugins.p2p_latency.api import helper_path as resolve_helper_path
 
@@ -205,7 +206,10 @@ class IdentityBridge(QObject):
                     "expected_account": self.expected_account,
                 },
             )
-        except OSError:
+        except OSError as error:
+            occasional_event(
+                "identity_begin_failed", errno=error.errno, winerror=getattr(error, "winerror", None)
+            )
             self._set("error", "无法保存识别请求，尚未操作 Steam", steam_id, transaction)
             return False
         self._pending = transaction
@@ -226,7 +230,10 @@ class IdentityBridge(QObject):
         try:
             _write_json(self._root / ("restore-" + transaction + ".json"), {"transaction": transaction})
             self._set("restoring", "已请求立即恢复通信", self.status.get("target", ""), transaction)
-        except OSError:
+        except OSError as error:
+            occasional_event(
+                "identity_restore_failed", errno=error.errno, winerror=getattr(error, "winerror", None)
+            )
             self._set(
                 "recovery_pending",
                 "无法发送提前恢复请求；独立组件仍会按时恢复通信",
@@ -513,7 +520,10 @@ class IdentityBridge(QObject):
                     self.status.get("target", ""),
                     self._pending or self.status.get("transaction", ""),
                 )
-            except OSError:
+            except OSError as error:
+                occasional_event(
+                    "identity_worker_failed", errno=error.errno, winerror=getattr(error, "winerror", None)
+                )
                 self._warn_worker("launch failed", helper)
                 self._set("error", "无法启动身份识别组件；请重新打开应用以继续恢复")
 
@@ -531,7 +541,10 @@ class IdentityBridge(QObject):
             )
             self._last_lease = now
             return True
-        except OSError:
+        except OSError as error:
+            occasional_event(
+                "identity_lease_failed", errno=error.errno, winerror=getattr(error, "winerror", None)
+            )
             if (
                 self.status.get("state") in {"preparing", "blocked"}
                 and self.hold_target

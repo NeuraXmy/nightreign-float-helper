@@ -46,6 +46,15 @@ class HudOverlay(OverlayWindow):
         config.show_real_time.valueChanged.connect(self._apply_show_real_time)
         self._apply_show_real_time(config.show_real_time.value)
 
+    def diagnostic_snapshot(self) -> dict[str, object]:
+        return {
+            **super().diagnostic_snapshot(),
+            "widgets": [
+                {"owner": entry.owner, "visible": entry.widget.isVisible(), "order": entry.order}
+                for entry in self._entries.values()
+            ],
+        }
+
     def add_widget(self, owner: str, widget: QWidget, order: int) -> str:
         token = f"{owner}:{next(self._counter)}"
         self._entries[token] = _Entry(owner, order, widget)
