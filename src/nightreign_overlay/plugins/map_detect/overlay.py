@@ -72,7 +72,8 @@ class MapInfoOverlay(OverlayWindow):
         self.overlay_image_box.setScaledContents(True)
 
         # 悬浮水晶信息
-        self.crystal_layout_idx: int | None = None
+        self._crystal_layout_enabled = True
+        self._crystal_layout_idx: int | None = None
         self._crystal_layer = CrystalLayoutLayer(tr, self)
 
         # 右下角标签VBOX
@@ -146,6 +147,18 @@ class MapInfoOverlay(OverlayWindow):
             if self.map_pattern_idx < 0:
                 self.map_pattern_idx = len(self.overlay_images) - 1
             self.update_overlay_images()
+
+    @property
+    def crystal_layout_idx(self) -> int | None:
+        return self._crystal_layout_idx if self._crystal_layout_enabled else None
+
+    @crystal_layout_idx.setter
+    def crystal_layout_idx(self, index: int | None) -> None:
+        self._crystal_layout_idx = index
+
+    def set_crystal_layout_enabled(self, enabled: bool) -> None:
+        self._crystal_layout_enabled = enabled
+        self.update_crystal_layout()
 
     @property
     def crystal_layout_count(self) -> int:

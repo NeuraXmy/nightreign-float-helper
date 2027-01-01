@@ -192,6 +192,11 @@ class MapDetectPlugin(Plugin):
         manager = self.ctx.services.require(OverlayManager)
         self._overlay = MapInfoOverlay(manager, self._window_config, self.ctx.tr)
         self.ctx.on_cleanup(self._overlay.dispose)
+        crystals = self.config.show_crystal_layout
+        set_crystals = self._overlay.set_crystal_layout_enabled
+        set_crystals(crystals.value)
+        crystals.valueChanged.connect(set_crystals)
+        self.ctx.on_cleanup(lambda: crystals.valueChanged.disconnect(set_crystals))
         names = load_names(self.ctx.language, game_version=self._game_version)
         earth_shiftings = [
             (earth_shifting, names.get(200000 + earth_shifting, str(earth_shifting)))
@@ -1214,11 +1219,10 @@ class MapDetectPlugin(Plugin):
             )
         basic.addCards(
             force_display,
-            ConfigRangeCard(
-                self.config.return_topk,
+            ConfigSwitchCard(
+                self.config.show_crystal_layout,
                 FluentIcon.GLOBE,
-                self.ctx.tr("settings.topk.title"),
-                self.ctx.tr("settings.topk.content"),
+                self.ctx.tr("settings.show_crystal_layout.title"),
             ),
             ConfigRangeCard(
                 self.config.english_text_width_percent,
@@ -1243,7 +1247,15 @@ class MapDetectPlugin(Plugin):
             self.ctx.tr("settings.game_version.content"),
         )
         version_card.comboBox.currentIndexChanged.connect(self._show_version_restart_hint)
-        basic.addCards(version_card)
+        basic.addCards(
+            version_card,
+            ConfigRangeCard(
+                self.config.return_topk,
+                FluentIcon.GLOBE,
+                self.ctx.tr("settings.topk.title"),
+                self.ctx.tr("settings.topk.content"),
+            ),
+        )
         panel.addSection(basic)
         panel.addSection(shortcuts)
         advanced = SettingSection(self.ctx.tr("settings.advanced"))

@@ -109,6 +109,8 @@ settings:
     title: 下一个水晶布局
   previous_crystal:
     title: 上一个水晶布局
+  show_crystal_layout:
+    title: 水晶布局显示
   topk:
     title: 识别结果返回数量
     content: 可切换候选结果，避免首选结果出错；设置过大的数量会降低识别速度，有可能导致程序崩溃

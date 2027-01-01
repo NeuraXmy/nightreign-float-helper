@@ -109,6 +109,8 @@ settings:
     title: Next crystal layout
   previous_crystal:
     title: Previous crystal layout
+  show_crystal_layout:
+    title: Show crystal layout
   topk:
     title: Number of results
     content: Switch candidates if the top match is wrong. Too many results slow recognition and may crash the app

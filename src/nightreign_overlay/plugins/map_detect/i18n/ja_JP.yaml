@@ -109,6 +109,8 @@ settings:
     title: 次の結晶配置
   previous_crystal:
     title: 前の結晶配置
+  show_crystal_layout:
+    title: 結晶配置を表示
   topk:
     title: 認識結果の件数
     content: 最初の候補が違う場合に切り替え可能。件数が多すぎると認識が遅くなり、異常終了する場合があります

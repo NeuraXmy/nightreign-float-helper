@@ -34,6 +34,7 @@ class MapDetectConfig(ConfigGroup):
     game_version = ChoiceOption(VANILLA, GAME_VERSIONS)
     poi_algorithm = ChoiceOption("cnn", ("template", "cnn"))
     earth_shifting_algorithm = ChoiceOption("ncc", ("ncc", "template"))
+    show_crystal_layout = BoolOption(True)
     return_topk = RangeOption(3, 1, 10)
     keep_game_focus = BoolOption(True)
     force_display = BoolOption(False)

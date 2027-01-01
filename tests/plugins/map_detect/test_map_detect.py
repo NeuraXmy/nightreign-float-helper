@@ -200,6 +200,13 @@ def test_lifecycle_settings_and_resources(maps):
         card for card in panel.findChildren(ConfigRangeCard) if card.item.key == "english_text_width_percent"
     )
     assert width_card.parent() is calibration.parent()
+    cards = calibration.parent().cardLayout
+    crystals = cards.itemAt(cards.indexOf(width_card) - 1).widget()
+    assert crystals.item is plugin.config.show_crystal_layout
+    assert crystals.switchButton.isChecked()
+    assert crystals.titleLabel.text() == "水晶布局显示"
+    assert not crystals.contentLabel.text()
+    assert cards.itemAt(cards.count() - 1).widget().item is plugin.config.return_topk
     assert width_card.slider.minimum() == 10 and width_card.slider.maximum() == 100
     assert width_card.slider.value() == 50 and width_card.valueLabel.text() == "50%"
     width_card.slider.setValue(75)
@@ -1001,6 +1008,35 @@ def test_overlay_styles_only_update_when_needed_and_keep_live_labels(maps, monke
     overlay._tick()
     assert len(styles) == 8
     assert labels[-1].styleSheet() == labels[0].styleSheet()
+
+
+def test_crystal_layout_switch_tracks_current_map(maps, monkeypatch):
+    plugin, _, _ = _ready(maps, monkeypatch)
+    overlay, controls = plugin._overlay, plugin._controls
+    crystals = plugin.config.show_crystal_layout
+
+    def check_display(visible):
+        overlay._tick()
+        controls.sync_from_map()
+        assert bool(overlay.crystal_layout_label.text()) == visible
+        assert overlay._crystal_layer.isHidden() != visible
+        assert controls.crystal_group.isHidden() != visible
+
+    overlay.update_ui_state(MapOverlayState(display_crystal_layout=True))
+    overlay.next_crystal_layout()
+    check_display(True)
+    crystals.set(False)
+    overlay.next_crystal_layout()
+    check_display(False)
+    crystals.set(True)
+    assert overlay.crystal_layout_idx == 1
+    check_display(True)
+    crystals.set(False)
+    overlay.update_ui_state(MapOverlayState(display_crystal_layout=True))
+    check_display(False)
+    overlay.update_ui_state(MapOverlayState(display_crystal_layout=False))
+    crystals.reset()
+    check_display(False)
 
 
 def test_controls_crystals_only_when_applicable_and_no_results_disable_cycling(maps, monkeypatch):

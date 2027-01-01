@@ -109,6 +109,8 @@ settings:
     title: 下一個結晶配置
   previous_crystal:
     title: 上一個結晶配置
+  show_crystal_layout:
+    title: 顯示結晶配置
   topk:
     title: 辨識結果數量
     content: 首選結果有誤時可切換候選；數量過多會降低辨識速度，可能導致程式當機
