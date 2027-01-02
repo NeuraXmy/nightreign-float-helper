@@ -187,7 +187,16 @@ def test_release_archives_separate_runtime_and_matching_sources(release_checkout
     assert runtime.name == "nightreign-overlay-helper-v1.0.0-dev.2-windows-x64.zip"
     assert sources.name == "v1.0.0-dev.2-sources.zip"
     with zipfile.ZipFile(runtime) as archive:
-        assert not any(name.endswith((".zip", ".tar.gz")) for name in archive.namelist())
+        assert [name for name in archive.namelist() if name.endswith((".zip", ".tar.gz"))] == [
+            "app/_internal/base_library.zip"
+        ]
+        inventory = json.loads(archive.read("app/runtime-files.json"))
+        assert inventory["tag"] == "v1.0.0-dev.2"
+        assert inventory["files"] == {
+            name.removeprefix("app/"): hashlib.sha256(archive.read(name)).hexdigest()
+            for name in archive.namelist()
+            if name != "app/runtime-files.json"
+        }
         notice = archive.read("app/SOURCE.md").decode()
         assert "releases/download/v1.0.0-dev.2/v1.0.0-dev.2-sources.zip" in notice
         manifest = archive.read("app/licenses/source-manifest.json")

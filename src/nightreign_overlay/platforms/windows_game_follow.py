@@ -17,6 +17,7 @@ from nightreign_overlay.meta import APP_ID
 log = get_logger(__name__)
 POLL_SECONDS = 5
 COOLDOWN_SECONDS = 60
+UPDATE_EVENT = f"Local\\{APP_ID}-installing"
 _RUNNING = f"Local\\{APP_ID}-running"
 _EXITED = f"Local\\{APP_ID}-exited"
 
@@ -159,14 +160,18 @@ class Presence:
         _kernel.CloseHandle(self.handle)
 
 
-def helper_running() -> bool:
-    handle = _kernel.OpenEventW(0x100000, False, _RUNNING)  # SYNCHRONIZE
+def event_exists(name: str) -> bool:
+    handle = _kernel.OpenEventW(0x100000, False, name)  # SYNCHRONIZE
     if handle:
         _kernel.CloseHandle(handle)
         return True
     if ctypes.get_last_error() != 2:  # ERROR_FILE_NOT_FOUND
         raise ctypes.WinError(ctypes.get_last_error())
     return False
+
+
+def helper_running() -> bool:
+    return event_exists(_RUNNING)
 
 
 def watch_game() -> int:
@@ -188,7 +193,7 @@ def _watch_loop(exited: int) -> None:
     was_running = False
     while True:
         try:
-            if not task.enabled():
+            if event_exists(UPDATE_EVENT) or not task.enabled():
                 return
             running = helper_running()
             if _kernel.WaitForSingleObject(exited, 0) == 0 or (was_running and not running):

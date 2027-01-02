@@ -1,0 +1,103 @@
+"""Handoff from the download worker to a verified, independent copy of the old app."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import suppress
+from dataclasses import dataclass
+from pathlib import Path
+
+from nightreign_overlay.core.paths import user_data_dir
+from nightreign_overlay.core.update_files import EXE, MANIFEST, backup
+from nightreign_overlay.core.updates import DownloadCancellation, Release, is_newer
+from nightreign_overlay.meta import APP_ID, APP_VERSION, CNB_REPO, GITHUB_REPO
+
+JOB_ENV = "NROH_INSTALL_JOB"
+
+
+def supported() -> bool:
+    exe = Path(sys.executable)
+    return bool(
+        sys.platform == "win32"
+        and getattr(sys, "frozen", False)
+        and exe.name == EXE
+        and (exe.parent / MANIFEST).is_file()
+    )
+
+
+def official(release: Release) -> bool:
+    name = f"{APP_ID}-{release.tag}-windows-x64.zip"
+    prefix = {
+        "github": f"https://github.com/{GITHUB_REPO}/releases/download",
+        "cnb": f"https://cnb.cool/{CNB_REPO}/-/releases/download",
+    }.get(release.source)
+    return bool(
+        prefix
+        and release.filename == name
+        and is_newer(release.tag, APP_VERSION)
+        and release.download_url == f"{prefix}/{release.tag}/{name}"
+    )
+
+
+@dataclass
+class PendingInstall:
+    work: Path
+    archive: Path
+    process: subprocess.Popen
+
+    def commit(self) -> None:
+        if self.process.poll() is not None or (self.work / "cancel").exists():
+            raise OSError("Installer exited")
+        (self.work / "commit").touch(exist_ok=False)
+
+    def cancel(self) -> None:
+        with suppress(OSError):
+            (self.work / "cancel").touch(exist_ok=False)
+
+
+def prepare(
+    release: Release, archive: Path, cancellation: DownloadCancellation, failure_message: str
+) -> PendingInstall:
+    if not supported() or not official(release) or not cancellation.checksum:
+        raise ValueError("Not an official Windows update")
+    root = Path(sys.executable).parent
+    work = Path(tempfile.mkdtemp(prefix=f"{APP_ID}-backup-{APP_VERSION}-", dir=root.parent))
+    previous = work / "previous"
+    backup(root, previous, cancellation.check)
+    cancellation.check()
+    job = dict(
+        root=str(root),
+        pid=os.getpid(),
+        data=str(user_data_dir().resolve()),
+        tag=release.tag,
+        archive=str(archive.absolute()),
+        checksum=cancellation.checksum,
+        args=[a for a in sys.argv[1:] if a in {"--game-launched", "--minimized", "--debug"}],
+        failure=failure_message,
+    )
+    process = subprocess.Popen(
+        [str(previous / EXE), "--install-update"],
+        cwd=previous,
+        env={**os.environ, JOB_ENV: json.dumps(job), "PYINSTALLER_RESET_ENVIRONMENT": "1"},
+    )
+    pending = PendingInstall(work, archive, process)
+    try:
+        deadline = time.monotonic() + 300
+        while not (work / "ready").exists():
+            cancellation.check()
+            if process.poll() is not None:
+                error = work / "error.txt"
+                detail = error.read_text(encoding="utf-8") if error.exists() else "Installer exited"
+                raise OSError(f"{detail} ({work})")
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Installer preparation timed out ({work})")
+            time.sleep(0.15)
+        return pending
+    except Exception:
+        pending.cancel()
+        raise

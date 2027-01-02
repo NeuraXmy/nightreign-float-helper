@@ -257,7 +257,12 @@ updates:
   check_hint: 从 GitHub / CNB 检查是否有版本更新
   auto: 启用自动检查更新
   available: 发现新版本
-  install_hint: 下载后请完整解压新版本，退出旧程序，再删除旧版程序文件夹即可。设置保存在用户数据目录，将会保留。
+  install: 下载并安装（{source}）
+  auto_install_hint: 下载后将自动备份、安装并重启。备份保存在程序目录旁，个人文件和设置会保留。
+  preparing: 正在备份、解压并校验更新，请稍候。
+  install_blocked: 未能自动安装。原程序仍在运行，更新包保存在 {path}
+  install_failed: 更新失败。若助手无法启动，请从以下备份目录启动旧版。
+  install_hint: 请将完整 ZIP 解压到新文件夹，保留旧目录中的个人文件。
   manual_hint: 如果程序无法下载，请通过下面的 GitHub / CNB 链接自行下载。
   download: 下载（{source}）
   skip: 跳过该版本

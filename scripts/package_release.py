@@ -8,10 +8,12 @@ from pathlib import Path
 
 from scripts.prepare_release_licenses import ROOT, check_bundle, release_label, source_directory
 
+from nightreign_overlay.core.update_files import inventory, write_inventory
 from nightreign_overlay.plugins.audio.defaults import BUNDLED_CUES, BUNDLED_LOOP_AUDIO
 
 REQUIRED_RUNTIME_FILES = (
     "nightreign-overlay-helper.exe",
+    "_internal/base_library.zip",
     "_internal/nightreign_overlay/plugins/capture/native/MaaWin32Screencap.dll",
     "_internal/nightreign_overlay/plugins/map_detect/data/poi_cnn/epoch-42.onnx",
     "_internal/nightreign_overlay/plugins/hp_marker/data/material_v1.onnx",
@@ -53,6 +55,8 @@ def package(root: Path, bundle: Path) -> tuple[Path, Path]:
         raise ValueError(f"Unsupported release label: {label!r}")
     runtime = bundle.parent / f"nightreign-overlay-helper-{label}-windows-x64.zip"
     sources = bundle.parent / f"{label}-sources.zip"
+    write_inventory(bundle, label)
+    inventory(bundle, label)
     create_zip(bundle, runtime, include_directory=True)
     create_zip(source_directory(bundle), sources, include_directory=False)
     return runtime, sources

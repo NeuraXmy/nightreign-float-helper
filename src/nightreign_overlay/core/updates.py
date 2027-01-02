@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import socket
+import tempfile
 import threading
 import time
 import zipfile
@@ -52,6 +54,7 @@ class Release:
     filename: str
     limited_history: bool = False
     body_is_html: bool = False
+    digest: str = ""
 
     @property
     def page_url(self) -> str:
@@ -206,17 +209,14 @@ def _fetch_github_releases(deadline: float) -> list[Release]:
             filename = f"nightreign-overlay-helper-{tag}-windows-x64.zip"
             assets = item.get("assets") or []
             assets = assets if isinstance(assets, list) else []
-            url = next(
-                (
-                    a.get("browser_download_url") or ""
-                    for a in assets
-                    if isinstance(a, dict) and a.get("name") == filename
-                ),
-                "",
-            )
+            asset = next((a for a in assets if isinstance(a, dict) and a.get("name") == filename), {})
+            url = asset.get("browser_download_url") or ""
             if url and not url.startswith("https://"):
                 url = ""
-            releases.append(Release(tag, item.get("body") or "", "github", url, filename))
+            digest = asset.get("digest")
+            releases.append(
+                Release(tag, item.get("body") or "", "github", url, filename, digest=digest or "")
+            )
         if len(items) < 100:
             break
         page += 1
@@ -286,6 +286,7 @@ class DownloadCancellation:
     """Cooperative cancellation with socket shutdown to interrupt a blocked read."""
 
     def __init__(self) -> None:
+        self.checksum = ""
         self._cancelled = threading.Event()
         self._lock = threading.Lock()
         self._response = None
@@ -337,7 +338,8 @@ def download_release(
     """Stream to a temporary file, preserving an existing destination on failure."""
     if not release.download_url:
         raise ValueError("No Windows ZIP attached to this release")
-    temporary = destination.with_name(destination.name + ".part")
+    temporary = None
+    checksum = hashlib.sha256()
     cancellation = cancellation or DownloadCancellation()
     total = expected_size = 0
     started = time.monotonic()
@@ -346,7 +348,13 @@ def download_release(
     try:
         cancellation.check()
         request = Request(release.download_url, headers={"User-Agent": "NightreignOverlayHelper"})
-        with cancellation.open(request) as response, temporary.open("wb") as output:
+        with (
+            cancellation.open(request) as response,
+            tempfile.NamedTemporaryFile(dir=destination.parent, suffix=".part", delete=False) as output,
+        ):
+            temporary = Path(output.name)
+            if not getattr(response, "url", request.full_url).startswith("https://"):
+                raise OSError("Insecure download redirect")
             stage = "transfer"
             expected = response.headers.get("Content-Length")
             expected_size = int(expected) if expected else 0
@@ -355,6 +363,7 @@ def download_release(
                 progress(0, expected_size)
             while chunk := response.read(1024 * 1024):
                 cancellation.check()
+                checksum.update(chunk)
                 output.write(chunk)
                 total += len(chunk)
                 if progress:
@@ -363,6 +372,9 @@ def download_release(
             if expected and total != int(expected):
                 raise OSError("Incomplete download")
         stage = "validate"
+        cancellation.checksum = checksum.hexdigest()
+        if release.digest and release.digest != "sha256:" + cancellation.checksum:
+            raise OSError("Release checksum mismatch")
         if not zipfile.is_zipfile(temporary):
             raise OSError("The download is not a ZIP archive")
         cancellation.check()
@@ -387,5 +399,6 @@ def download_release(
         cancellation.check()
         raise
     finally:
-        temporary.unlink(missing_ok=True)
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
     return destination

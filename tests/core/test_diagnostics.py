@@ -27,6 +27,7 @@ def test_archive_includes_logs_debug_metadata_and_distinct_original_attachments(
     (root / "debug" / "hp_marker").mkdir(parents=True)
     (root / "reports").mkdir()
     (root / "logs" / "app.log").write_text("日志\n", encoding="utf-8")
+    (root / "logs" / "update-123.log").write_text("startup failed", encoding="utf-8")
     (root / "logs" / "app.log.2026-10-15").write_text("earlier", encoding="utf-8")
     picture = root / "debug" / "hp_marker" / "capture.jpg"
     Image.new("RGB", (12, 10), "red").save(picture)
@@ -45,7 +46,7 @@ def test_archive_includes_logs_debug_metadata_and_distinct_original_attachments(
     result = create_diagnostic_archive(root, destination, "问题描述\n复现步骤", tuple(attachments))
 
     assert result.path == destination.resolve()
-    assert result.file_count == 6
+    assert result.file_count == 7
     assert result.skipped == ()
     with ZipFile(destination) as archive:
         assert archive.testzip() is None
@@ -54,6 +55,7 @@ def test_archive_includes_logs_debug_metadata_and_distinct_original_attachments(
             "manifest.json",
             "logs/app.log",
             "logs/app.log.2026-10-15",
+            "logs/update-123.log",
             "debug/hp_marker/capture.jpg",
             "debug/hp_marker/capture.json",
             "attachments/001_截图.png",

@@ -310,3 +310,30 @@ def test_release_dialog_background_follows_fluent_theme():
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("state", ["ready", "cancelled", "closed", "exited"])
+def test_installer_handoff_requires_live_worker_and_uncancelled_dialog(qapp, tmp_path, monkeypatch, state):
+    from unittest.mock import Mock
+
+    window = Window()
+    controller = updates.UpdateController(window)
+    process = Mock()
+    process.poll.return_value = 1 if state == "exited" else None
+    pending = updates.update_install.PendingInstall(tmp_path, tmp_path / "app.zip", process)
+    controller._cancellation = updates.DownloadCancellation()
+    controller._downloading = True
+    exits = []
+    controller.installRequested.connect(lambda: exits.append(True))
+    monkeypatch.setattr(updates.QDesktopServices, "openUrl", lambda *_: True)
+    try:
+        if state == "cancelled":
+            controller._cancel_download()
+        elif state == "closed":
+            controller.shutdown()
+        controller._downloaded(pending, "")
+        assert exits == ([True] if state == "ready" else [])
+        assert (tmp_path / "commit").exists() == (state == "ready")
+        assert (tmp_path / "cancel").exists() == (state != "ready")
+    finally:
+        delete_qobjects(controller, window)

@@ -59,6 +59,13 @@ def main() -> int:
         from nightreign_overlay.platforms.windows_game_follow import watch_game
 
         return watch_game()
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        from nightreign_overlay.platforms.windows_update import blocked, install
+
+        if sys.argv[1:] == ["--install-update"]:
+            return install()
+        if blocked():
+            return 0
     directory = log_dir()
     setup_logging(directory, "DEBUG" if args.debug else "INFO")
     log.info("=== Launching %s %s (PID %d) ===", APP_NAME, APP_VERSION, os.getpid())

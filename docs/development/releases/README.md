@@ -151,6 +151,8 @@ git diff --check
 
 版本以 `src/nightreign_overlay/__init__.py` 为准。推送 tag 前，使用实际计划的 tag 执行 `uv run python scripts/validate_release_version.py <tag>`；尖括号表示需要替换的值。
 
+`scripts/package_release.py` 在生成运行包前写入 `runtime-files.json`，记录发布标签和除清单自身外所有随包文件的 SHA-256。务必从干净的构建目录打包，生成清单后不再修改运行文件。用两个隔离安装目录检查[自动更新和恢复](../../architecture/startup.md#自动更新和恢复)，覆盖用户文件冲突、监听任务、正常重启与启动失败回退。
+
 在目标 Windows 环境检查最终 ZIP 解压后的真实启动、UAC、首次配置与重启、全部功能启停、截图 DLL、输入设备、Steam／ETW、HDR 和多屏。保留验收环境、产物版本、未验证项与已接受限制；自动测试与 macOS 调试结果不能代替这些检查。
 
 联机辅助程序的单独构建与路径规则见[联机状态](../../features/p2p.md)，多屏诊断步骤见[多屏截图与 DPI](../../guides/multiscreen-capture.md)。

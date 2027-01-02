@@ -252,8 +252,12 @@ updates:
   check_hint: Check GitHub / CNB for a new version
   auto: Automatically check for updates
   available: New version available
-  install_hint: Extract the entire new version, exit the old application, then delete its old program folder. Settings
-    are stored in your user data directory and will be preserved.
+  install: Download and install ({source})
+  auto_install_hint: The app will back up, install and restart. Backups are next to the app folder. Your files and settings are preserved.
+  preparing: Backing up, unpacking and verifying the update…
+  install_blocked: Installation stopped. Your current app is still running. ZIP saved to {path}
+  install_failed: Update failed. If the app does not restart, launch the previous version from this backup folder.
+  install_hint: Extract the entire ZIP into a new folder. Keep any personal files in the old folder.
   manual_hint: If the download fails, use the GitHub / CNB links below to download manually.
   download: Download ({source})
   skip: Skip this version

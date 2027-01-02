@@ -128,6 +128,7 @@ class Application(QObject):
         self._recovery_stop_seen = set()
         self.events.subscribe(RecoveryStopped, self._on_recovery_stopped)
         self.updates = UpdateController(self.window, self, config=self.config)
+        self.updates.installRequested.connect(self.quit)
         self.updates.busyChanged.connect(self.window.aboutPage.set_update_busy)
         self.window.aboutPage.checkUpdatesRequested.connect(self.updates.check)
         self.window.aboutPage.changelogRequested.connect(lambda: self.updates.check(history=True))
@@ -422,6 +423,10 @@ def run(argv: Sequence[str], args: Namespace) -> int:
     event("application_init")
     app = Application(qt_app, instance, args)
     app.start()
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        from nightreign_overlay.platforms.windows_update import confirm_startup
+
+        QTimer.singleShot(1000, confirm_startup)
     event("event_loop_start")
     code = qt_app.exec()
     event("event_loop_exit", code=code)
