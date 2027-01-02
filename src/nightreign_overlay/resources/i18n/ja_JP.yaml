@@ -97,10 +97,8 @@ settings:
     window: 通常ウィンドウ
   only_when_game_foreground:
     title: ゲーム操作中のみ表示・認識
-    content: ゲームが背面の間は表示・認識・ショートカットを停止。メイン画面やメニューを開いている間は表示とショートカットを利用可能
   start_minimized:
     title: 最小化して起動
-    content: 起動時にメイン画面を表示せず、トレイアイコンのみ表示
   debug_images:
     title: デバッグ画像を保存
     content: 問題報告用に最近の認識画像とデータを保存

@@ -106,10 +106,8 @@ settings:
     window: 普通窗口
   only_when_game_foreground:
     title: 仅在游戏时显示和检测
-    content: 游戏不在前台时隐藏所有悬浮窗、暂停截图检测并屏蔽快捷键；主界面或菜单打开时悬浮窗和快捷键仍可用
   start_minimized:
     title: 启动时最小化
-    content: 启动后不显示主界面，只显示托盘图标
   debug_images:
     title: 保存调试图片
     content: 开启后会保存近期检测图片和识别数据，用于问题反馈

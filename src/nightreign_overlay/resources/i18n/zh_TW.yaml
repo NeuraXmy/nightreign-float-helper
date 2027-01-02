@@ -101,10 +101,8 @@ settings:
     window: 一般視窗
   only_when_game_foreground:
     title: 僅在遊戲時顯示與偵測
-    content: 遊戲不在前景時隱藏懸浮窗、暫停辨識並停用快捷鍵；主介面或選單開啟時，懸浮窗與快捷鍵仍可使用
   start_minimized:
     title: 啟動時最小化
-    content: 啟動後僅顯示系統匣圖示，不開啟主介面
   debug_images:
     title: 儲存除錯圖片
     content: 儲存近期辨識圖片與資料，供問題回報使用

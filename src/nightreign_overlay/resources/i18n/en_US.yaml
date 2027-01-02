@@ -98,11 +98,9 @@ settings:
     window: Standard window
   only_when_game_foreground:
     title: Show and detect only in-game
-    content: Hide overlays, pause detection and block shortcuts when the game is in the background. Overlays and
       shortcuts remain available while the main window or menus are open
   start_minimized:
     title: Start minimized
-    content: Start with only the tray icon; keep the main window hidden
   debug_images:
     title: Save debug images
     content: Save recent detection images and data for problem reports

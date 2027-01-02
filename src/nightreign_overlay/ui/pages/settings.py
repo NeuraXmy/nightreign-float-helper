@@ -96,24 +96,15 @@ class SettingsPage(ScrollPage):
                 tr("settings.theme_color.title"),
                 tr("settings.theme_color.content"),
             ),
-            ConfigChoiceCard(
-                self._config.overlay_mode,
-                [(mode, tr(f"settings.overlay_mode.{mode}")) for mode in OVERLAY_MODES],
-                FluentIcon.FIT_PAGE,
-                tr("settings.overlay_mode.title"),
-                tr("settings.overlay_mode.content"),
-            ),
             ConfigSwitchCard(
                 self._config.only_when_game_foreground,
                 FluentIcon.GAME,
                 tr("settings.only_when_game_foreground.title"),
-                tr("settings.only_when_game_foreground.content"),
             ),
             ConfigSwitchCard(
                 self._config.start_minimized,
                 FluentIcon.HIDE,
                 tr("settings.start_minimized.title"),
-                tr("settings.start_minimized.content"),
             ),
             ConfigRangeCard(
                 self._config.master_volume,
@@ -141,6 +132,15 @@ class SettingsPage(ScrollPage):
 
     def _init_advanced(self) -> None:
         section = SettingSection(tr("settings.advanced.title"), self.view)
+        section.addCards(
+            ConfigChoiceCard(
+                self._config.overlay_mode,
+                [(mode, tr(f"settings.overlay_mode.{mode}")) for mode in OVERLAY_MODES],
+                FluentIcon.FIT_PAGE,
+                tr("settings.overlay_mode.title"),
+                tr("settings.overlay_mode.content"),
+            ),
+        )
         if self._cpu_scheduling is not None:
             section.addCards(
                 ConfigChoiceCard(
