@@ -5,10 +5,10 @@ import hashlib
 import io
 import json
 import random
+import sys
 import threading
 import zipfile
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -146,33 +146,114 @@ def test_patch_metadata_filters_wrong_version_and_excessive_size():
     assert updates._patches(assets, "v2.0.0", dict(size=100)) == {name: "sha256:" + checksum}
 
 
-def test_previous_versions_only_include_three_older_stable_tags(monkeypatch, tmp_path):
-    previous = tmp_path / "previous.zip"
-    make_runtime(tmp_path / APP_ID, "v1.0.3")
-    create_zip(tmp_path / APP_ID, previous, include_directory=True)
-    calls = []
-    items = []
-    for tag in ["v1.0.0", "v1.0.1", "v1.0.2", "v1.0.3", "v1.0.4-dev", "v2.0.0", "v3.0.0"]:
-        items.append(
-            dict(
-                tag_name=tag,
-                draft=False,
-                prerelease="dev" in tag,
-                assets=[
-                    dict(name=f"{APP_ID}-{tag}-windows-x64.zip", digest="sha256:" + files.digest(previous))
-                ],
-            )
-        )
-    monkeypatch.setattr(builder.subprocess, "check_output", lambda *a, **k: json.dumps(items))
+def test_previous_versions_only_include_three_older_stable_tags(monkeypatch):
+    tags = ["v1.1.3", "v1.1.5", "v1.1.4", "v1.1.6", "v1.1.7-dev", "v2.0.0", "v3.0.0"]
+    items = [dict(tag_name=tag, draft=False, prerelease="dev" in tag) for tag in tags]
+    items.append(dict(tag_name="v1.1.7", draft=True, prerelease=False))
+    monkeypatch.setattr(builder, "_releases", lambda repo: items)
+    monkeypatch.setattr(builder, "_inventory", lambda repo, r: r)
+    assert [r["tag_name"] for r in builder.previous("repo/app", "v2.0.0")] == ["v1.1.6", "v1.1.5", "v1.1.4"]
 
-    def fetch(cmd, **kw):
-        calls.append(cmd[3])
-        (Path(cmd[-1]) / cmd[cmd.index("--pattern") + 1]).write_bytes(previous.read_bytes())
 
-    monkeypatch.setattr(builder.subprocess, "run", fetch)
-    result = builder.previous("repo/app", "v2.0.0")
-    assert calls == ["v1.0.3", "v1.0.2", "v1.0.1"]
-    assert [r["tag"] for r in result] == ["v1.0.3"]
+@pytest.fixture
+def history(tmp_path, monkeypatch):
+    base = tmp_path / "old"
+    make_runtime(base, "v1.1.3")
+    previous = tmp_path / "old.zip"
+    # Match the top-level folder name of real release ZIPs.
+    with zipfile.ZipFile(previous, "w") as archive:
+        for name in files.inventory(base):
+            archive.write(base / name, f"{APP_ID}/{name}")
+    asset = dict(
+        name=f"{APP_ID}-v1.1.3-windows-x64.zip",
+        size=previous.stat().st_size,
+        digest="sha256:" + files.digest(previous),
+    )
+    items = [dict(tag_name="v1.1.3", draft=False, prerelease=False, assets=[asset])]
+    monkeypatch.setenv("GH_TOKEN", "test-only")
+
+    def respond(request, timeout):
+        if request.full_url.startswith("https://api.github.com/repos/repo/app/releases?"):
+            assert request.get_header("Authorization") == "Bearer test-only"
+            assert "Authorization" not in request.headers
+            return io.BytesIO(json.dumps(items).encode())
+        assert request.full_url == f"https://github.com/repo/app/releases/download/v1.1.3/{asset['name']}"
+        assert not request.has_header("Authorization")
+        response = io.BytesIO(previous.read_bytes())
+        response.url = "https://cdn.example/runtime.zip"
+        return response
+
+    monkeypatch.setattr(builder, "urlopen", respond)
+    target = tmp_path / APP_ID
+    make_runtime(target, "v2.0.0")
+    create_zip(target, tmp_path / release().filename, include_directory=True)
+    monkeypatch.setattr(
+        sys, "argv", ["build", str(tmp_path), "v2.0.0", str(tmp_path / "out"), "--repo", "repo/app"]
+    )
+    return items, asset, previous
+
+
+@pytest.mark.parametrize("problem", ["api", "missing", "size", "digest", "manifest", "download", "malformed"])
+def test_release_blocks_unavailable_baselines(history, monkeypatch, problem, tmp_path):
+    items, asset, archive = history
+    if problem == "api":
+        monkeypatch.setattr(builder, "urlopen", Mock(side_effect=TimeoutError("offline")))
+    if problem == "missing":
+        items[0]["assets"].clear()
+    if problem == "size":
+        asset["size"] += 1
+    if problem == "digest":
+        asset["digest"] = "sha256:" + "0" * 64
+    if problem == "manifest":
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("other", b"not a runtime")
+        asset.update(size=archive.stat().st_size, digest="sha256:" + files.digest(archive))
+    if problem == "download":
+        archive.unlink()
+    if problem == "malformed":
+        monkeypatch.setattr(builder, "urlopen", lambda *a, **kw: io.BytesIO(b"{}"))
+    with pytest.raises((RuntimeError, ValueError, TimeoutError)):
+        builder.main()
+    assert not (tmp_path / "out" / builder.REPORT).exists()
+
+
+@pytest.mark.parametrize("change", ["deleted", "modified", "extra", "runtime", "report"])
+def test_patch_gate_rechecks_upload_set(history, tmp_path, change):
+    builder.main()
+    sys.argv.append("--verify")
+    builder.main()
+    output = tmp_path / "out"
+    patch = output / "patch-v1.1.3-to-v2.0.0.zip"
+    if change == "deleted":
+        patch.unlink()
+    if change == "modified":
+        patch.write_bytes(b"X" * patch.stat().st_size)
+    if change == "extra":
+        (output / "unexpected.zip").write_bytes(b"unexpected")
+    if change == "runtime":
+        (tmp_path / release().filename).write_bytes(b"wrong version")
+    if change == "report":
+        (output / builder.REPORT).unlink()
+    with pytest.raises((ValueError, FileNotFoundError)):
+        builder.main()
+
+
+@pytest.mark.parametrize("reason", ["legacy", "none", "large"])
+def test_expected_full_only_release(history, tmp_path, reason):
+    items, _, _ = history
+    if reason == "legacy":
+        items[0]["tag_name"] = "v1.1.2"
+    if reason == "none":
+        items.clear()
+    if reason == "large":
+        target = tmp_path / APP_ID
+        (target / "_internal/shared").write_bytes(random.Random(99).randbytes(65536))
+        files.write_inventory(target, "v2.0.0")
+        create_zip(target, tmp_path / release().filename, include_directory=True)
+    builder.main()
+    sys.argv.append("--verify")
+    builder.main()
+    assert not list((tmp_path / "out").glob("*.zip"))
 
 
 @pytest.mark.parametrize("error", [PermissionError(), OSError(errno.ENOSPC, "full")])
@@ -216,3 +297,35 @@ def test_use_mirror_digests_when_primary_metadata_is_incomplete(monkeypatch):
     assert best.source == "github"
     assert best.digest == cnb.digest
     assert best.patches == cnb.patches
+
+
+def test_anonymous_history_fetch_follows_pages(monkeypatch):
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    item = dict(tag_name="v1.1.3", draft=False, prerelease=False)
+
+    def respond(request, timeout):
+        assert not request.has_header("Authorization")
+        if request.full_url.endswith("&page=1"):
+            return io.BytesIO(json.dumps([dict(item, draft=True)] * 100).encode())
+        assert request.full_url.endswith("&page=2")
+        return io.BytesIO(json.dumps([item]).encode())
+
+    monkeypatch.setattr(builder, "urlopen", respond)
+    monkeypatch.setattr(builder, "_inventory", lambda repo, r: r)
+    assert builder.previous("repo/app", "v1.1.4") == [item]
+
+
+def test_prerelease_no_network_and_offline_verification(tmp_path, monkeypatch):
+    tag = "v1.1.4-dev1"
+    make_runtime(tmp_path / APP_ID, tag)
+    create_zip(tmp_path / APP_ID, tmp_path / f"{APP_ID}-{tag}-windows-x64.zip", include_directory=True)
+    monkeypatch.setattr(
+        sys, "argv", ["build", str(tmp_path), tag, str(tmp_path / "out"), "--repo", "repo/app"]
+    )
+    network = Mock(side_effect=AssertionError("unexpected network request"))
+    monkeypatch.setattr(builder, "urlopen", network)
+    builder.main()
+    sys.argv.append("--verify")
+    builder.main()
+    network.assert_not_called()

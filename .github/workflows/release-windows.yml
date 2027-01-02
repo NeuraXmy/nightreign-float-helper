@@ -146,6 +146,7 @@ jobs:
           PRERELEASE: ${{ needs.build-windows.outputs.prerelease }}
         shell: bash
         run: |
+          python scripts/build_update_assets.py release "$RELEASE_TAG" updates --repo "$GITHUB_REPOSITORY" --verify
           shopt -s nullglob
           args=(--verify-tag --title "$RELEASE_TAG")
           if [[ "$PRERELEASE" == 'true' ]]; then

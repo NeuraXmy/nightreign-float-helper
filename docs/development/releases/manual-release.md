@@ -100,6 +100,8 @@ uv run --no-sync python -m scripts.package_release
 `CI=1` 只跳过交互暂停和重复打包，不代替本地回归检查。
 `GITHUB_REF_TYPE/NAME` 必须在构建前设置，确保程序清单记录本次 tag。
 
+**正式版必须运行增量生成和发布前复核，即使预计没有补丁。** 脚本通过 GitHub REST API 读取历史发布，公开仓库无需安装 `gh`。如匿名查询被限流，可在进程环境中提供有仓库读取权限的 `GH_TOKEN` 或 `GITHUB_TOKEN` 后重试。令牌只用于 GitHub API 查询，公开附件下载不携带令牌。
+
 将本次构建的完整程序 ZIP 放入全新的暂存目录。增量包使用单独目录；后续上传和重试均使用这份原始字节。
 
 ```powershell
@@ -107,13 +109,22 @@ $tag = $env:RELEASE_TAG
 $assets = ".tmp/$tag-assets"
 $runtime = "nightreign-overlay-helper-$tag-windows-x64.zip"
 $patches = ".tmp/$tag-patches"
-if (Test-Path -LiteralPath $assets) { throw 'Use an empty staging directory' }
+if ((Test-Path -LiteralPath $assets) -or (Test-Path -LiteralPath $patches)) { throw 'Use an empty staging directory' }
 New-Item -ItemType Directory -Path $assets | Out-Null
 Copy-Item -LiteralPath "dist/$runtime" -Destination $assets -ErrorAction Stop
 uv run --no-sync python scripts/validate_release_assets.py $assets $tag
 if ($LASTEXITCODE -ne 0) { throw 'Release asset validation failed' }
 uv run --no-sync python scripts/build_update_assets.py $assets $tag $patches --repo $env:GITHUB_REPOSITORY
 if ($LASTEXITCODE -ne 0) { throw 'Patch build failed' }
+```
+
+检查每个基线的输出。开发版、没有合适的历史正式版（v1.1.3 之前无清单）、所有补丁均达到完整包大小的 70% 时，允许仅发布完整包。查询失败、缺少应有的附件或清单、下载异常、摘要不符时必须停止，排查后换用新的暂存目录重试。不要手动创建空报告或跳过失败的基线。
+
+每次上传前（包括重试和 REST API 手动上传）执行以下复核。保留生成的 `patch-report.json` 用于本地校验，不上传该文件。仅上传复核通过的 `$files`。
+
+```powershell
+uv run --no-sync python scripts/build_update_assets.py $assets $tag $patches --repo $env:GITHUB_REPOSITORY --verify
+if ($LASTEXITCODE -ne 0) { throw 'Release attachment verification failed' }
 $files = @("$assets/$runtime") + @(Get-ChildItem -LiteralPath $patches -File -Filter 'patch-*.zip' | Select-Object -ExpandProperty FullName)
 Get-FileHash -Algorithm SHA256 -LiteralPath $files
 ```

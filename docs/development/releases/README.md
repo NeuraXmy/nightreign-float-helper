@@ -114,7 +114,7 @@ tag 构建的 ZIP 名称例如 `nightreign-overlay-helper-v1.0.0-windows-x64.zip
 `scripts/package_release.py` 统一为本地和 CI 生成完整程序附件，ZIP 使用 Deflate 最高压缩级别 9。
 Actions 通过 `upload-artifact@v7` 的 `archive: false` 直接上传完整 ZIP，保留原文件名，避免下载时出现 ZIP 内再套 ZIP。
 发布任务通过上传步骤返回的 artifact ID 下载原始 ZIP，再作为 Release 附件发布。
-发布阶段由 [build_update_assets.py](../../../scripts/build_update_assets.py) 获取最近三个更低正式版本的完整程序包，校验 GitHub 摘要并读取内嵌的 `runtime-files.json`。每个基线生成直达新版本的 `patch-<旧版本>-to-<新版本>.zip`。无清单、无法获取基线或补丁体积达到完整包 70% 时略过该基线。没有可用补丁时仍发布完整包。CNB 同步相同附件。工作流不生成独立源码包或更新清单附件。
+发布阶段由 [build_update_assets.py](../../../scripts/build_update_assets.py) 获取最近三个更低正式版本的完整程序包，校验 GitHub 摘要并读取内嵌的 `runtime-files.json`。每个基线生成直达新版本的 `patch-<旧版本>-to-<新版本>.zip`。通过 GitHub REST API 查询历史版本，不依赖本地 `gh`。早于 v1.1.3 的版本没有清单，跳过；补丁体积达到完整包 70% 时也跳过。开发版或无合适基线时只发布完整包。查询或下载失败、应有的清单缺失、摘要不符等错误会中止发布。上传前根据本地 `patch-report.json` 再次核验附件集合、大小和 SHA-256。CNB 同步相同附件。工作流不生成独立源码包或更新清单附件。
 版本 tag 必须与 `src/nightreign_overlay/__init__.py` 的版本一致；支持可选 `v` 前缀和
 `1.0.0-dev.2`／`1.0.0.dev2` 等 PEP 440 等价预发布写法。不一致时构建失败。
 分发 EXE 的真实启动、Steam/ETW 与截图设备行为仍需在 Windows 发布验收中确认。
