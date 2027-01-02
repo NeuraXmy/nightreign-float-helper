@@ -23,6 +23,7 @@ from nightreign_overlay.core.app_config import AppConfig
 from nightreign_overlay.core.config import ConfigStore
 from nightreign_overlay.ui.components import diagnostic_export
 from nightreign_overlay.ui.pages import about, settings
+from tests.support.qt import delete_qobjects
 
 
 @pytest.fixture(autouse=True)
@@ -116,8 +117,7 @@ def test_dialog_exports_off_the_gui_thread_and_prevents_duplicate_submissions(qa
     dialog.yesButton.click()
     assert Path(opened[0].toLocalFile()) == dialog._result.path.parent
     assert len(list((tmp_path / "reports").glob("*.zip"))) == 1
-    dialog.close()
-    parent.close()
+    delete_qobjects(dialog, parent)
 
 
 def test_attachment_dedup_removal_and_failed_export_can_be_retried(qapp, tmp_path, monkeypatch):
@@ -151,8 +151,7 @@ def test_attachment_dedup_removal_and_failed_export_can_be_retried(qapp, tmp_pat
     dialog.yesButton.click()
     _wait_for_export(qapp, dialog)
     assert dialog._result.path.exists()
-    dialog.close()
-    parent.close()
+    delete_qobjects(dialog, parent)
 
 
 def test_only_about_button_opens_export_dialog(store, qapp, monkeypatch):
@@ -176,6 +175,7 @@ def test_only_about_button_opens_export_dialog(store, qapp, monkeypatch):
     page = about.AboutPage(store.bind(AppConfig, "app"), store=store)
     page.findChild(PushSettingCard).clicked.emit()
     assert opened == [page.window(), store, "exec", "delete"]
+    delete_qobjects(page, settings_page)
 
 
 def test_export_automatically_includes_up_to_five_small_dumps(qapp, tmp_path):
@@ -196,8 +196,7 @@ def test_export_automatically_includes_up_to_five_small_dumps(qapp, tmp_path):
         assert [name for name in archive.namelist() if name.endswith(".dmp")] == [
             f"crashes/native/nightreign-overlay-helper.exe.{pid}.dmp" for pid in range(6, 1, -1)
         ]
-    dialog.close()
-    parent.close()
+    delete_qobjects(dialog, parent)
 
 
 def test_snapshot_exceptions_do_not_block_feedback(qapp, tmp_path, monkeypatch, store):
@@ -217,5 +216,4 @@ def test_snapshot_exceptions_do_not_block_feedback(qapp, tmp_path, monkeypatch, 
             "settings_snapshot_error": "RuntimeError",
         }
         assert archive.read("problem.txt") == b"survives"
-    dialog.close()
-    parent.close()
+    delete_qobjects(dialog, parent)

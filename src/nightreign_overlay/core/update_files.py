@@ -133,13 +133,17 @@ def _space(path: Path, size: int) -> None:
         raise OSError("Insufficient disk space")
 
 
-def extract(archive: Path, stage: Path, tag: str, checksum: str) -> dict[str, str]:
+def extract(
+    archive: Path, stage: Path, tag: str, checksum: str, *, base: dict[str, str] | None = None
+) -> dict[str, str]:
     """Read from the same handle we verified. Never extract arbitrary ZIP paths."""
     with archive.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != checksum:
             raise ValueError("ZIP checksum mismatch")
         stream.seek(0)
         with zipfile.ZipFile(stream) as z:
+            if base is not None and z.comment != base[MANIFEST].encode("ascii"):
+                raise ValueError("Patch does not match installed release")
             members = z.infolist()
             size = sum(m.file_size for m in members)
             if len(members) > 30000 or size > _MAX_BYTES:
@@ -166,9 +170,11 @@ def extract(archive: Path, stage: Path, tag: str, checksum: str) -> dict[str, st
                 with z.open(member) as source, dest.open("xb") as output:
                     shutil.copyfileobj(source, output, 1024**2)
     files = inventory(stage, tag)
-    if set(files) != {p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()}:
+    # The other target files already exist and are verified by preflight and after replacement.
+    required = {n: h for n, h in files.items() if base is None or base.get(n) != h}
+    if set(required) != {p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()}:
         raise ValueError("ZIP contents differ from manifest")
-    verify(stage, files)
+    verify(stage, required)
     return files
 
 

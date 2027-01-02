@@ -12,7 +12,7 @@ import time
 import zipfile
 from collections.abc import Callable
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 from pathlib import Path
 from queue import Empty, Queue
@@ -55,12 +55,36 @@ class Release:
     limited_history: bool = False
     body_is_html: bool = False
     digest: str = ""
+    patches: dict[str, str] = field(default_factory=dict, hash=False)
 
     @property
     def page_url(self) -> str:
         if self.source == "cnb":
             return f"https://cnb.cool/{CNB_REPO}/-/releases"
         return f"https://{self.source}.com/{REPOSITORIES[self.source]}/releases"
+
+
+def _patches(assets: list, tag: str, runtime: dict) -> dict[str, str]:
+    result = {}
+    for asset in assets:
+        if not isinstance(asset, dict):
+            continue
+        name = asset.get("name") or ""
+        if not re.fullmatch(rf"patch-v?[0-9]+[.][0-9]+[.][0-9]+-to-{re.escape(tag)}[.]zip", name):
+            continue
+        try:
+            full_size = int(runtime.get("size") or 0)
+            if full_size and int(asset.get("size") or 0) >= 0.7 * full_size:
+                continue
+        except (TypeError, ValueError):
+            continue
+        checksum = asset.get("digest") or asset.get("hash_value") or ""
+        if checksum:
+            if not isinstance(checksum, str) or not re.fullmatch("(sha256:)?[0-9a-f]{64}", checksum):
+                continue
+            checksum = "sha256:" + checksum.removeprefix("sha256:")
+        result[name] = checksum
+    return result
 
 
 class _NextDataParser(HTMLParser):
@@ -113,6 +137,7 @@ def fetch_cnb_releases(deadline: float) -> list[Release]:
         path = asset.get("path", "")
         expected = f"/{CNB_REPO}/-/releases/download/{tag}/{filename}"
         url = "https://cnb.cool" + path if path == expected else ""
+        checksum = asset.get("hash_value") or ""
         releases.append(
             Release(
                 tag,
@@ -120,6 +145,8 @@ def fetch_cnb_releases(deadline: float) -> list[Release]:
                 "cnb",
                 url,
                 filename,
+                digest="sha256:" + checksum if re.fullmatch("[0-9a-f]{64}", checksum) else "",
+                patches=_patches(item.get("assets") or [], tag, asset),
                 limited_history=info.get("release_count", len(items)) > len(items),
             )
         )
@@ -215,7 +242,15 @@ def _fetch_github_releases(deadline: float) -> list[Release]:
                 url = ""
             digest = asset.get("digest")
             releases.append(
-                Release(tag, item.get("body") or "", "github", url, filename, digest=digest or "")
+                Release(
+                    tag,
+                    item.get("body") or "",
+                    "github",
+                    url,
+                    filename,
+                    digest=digest or "",
+                    patches=_patches(assets, tag, asset),
+                )
             )
         if len(items) < 100:
             break
@@ -272,9 +307,19 @@ def check_releases(timeout: float = CHECK_TIMEOUT) -> list[Release]:
     event("update_check_complete", timed_out=sorted(set(REPOSITORIES) - set(received)))
     available = [received[source] for source in REPOSITORIES if received.get(source)]
     if available:
-        return max(
-            available, key=lambda releases: (stable_version(releases[0].tag), releases[0].source == "github")
+        latest = max(
+            available,
+            key=lambda releases: (
+                stable_version(releases[0].tag),
+                bool(releases[0].download_url),
+                releases[0].source == "github",
+            ),
         )
+        head = latest[0]
+        for mirror in available:
+            if mirror[0].tag == head.tag and mirror[0].patches:
+                head = replace(head, patches=mirror[0].patches | head.patches)
+        return [head, *latest[1:]]
     raise ConnectionError("; ".join(f"{source.title()}: {error}" for source, error in errors.items()))
 
 

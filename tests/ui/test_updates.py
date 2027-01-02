@@ -42,10 +42,8 @@ def test_new_version_shows_notes_and_download_source(qapp, monkeypatch, source, 
     controller._checked([release], "")
     assert controller._dialog.isVisible()
     assert controller._dialog.downloadButton.isEnabled()
-    assert label in controller._dialog.downloadButton.text()
-    assert "cnb.cool" in " ".join(
-        label.text() for label in controller._dialog.findChildren(updates.BodyLabel)
-    )
+    assert controller._dialog.downloadButton.text() == "Download full ZIP"
+    assert label in controller._dialog.githubButton.text() + controller._dialog.cnbButton.text()
     controller.shutdown()
     controller._checked([release], "")
     assert not controller._dialog.isVisible()
@@ -336,4 +334,69 @@ def test_installer_handoff_requires_live_worker_and_uncancelled_dialog(qapp, tmp
         assert (tmp_path / "commit").exists() == (state == "ready")
         assert (tmp_path / "cancel").exists() == (state != "ready")
     finally:
+        delete_qobjects(controller, window)
+
+
+@pytest.mark.parametrize("mode", ["patch", "fallback", "manual"])
+def test_incremental_primary_action_and_full_save_only(qapp, monkeypatch, tmp_path, mode):
+    from unittest.mock import Mock
+
+    from nightreign_overlay.meta import APP_ID
+
+    translator = i18n.Translator("zh_CN")
+    translator.load_dir(i18n.CORE_NAMESPACE, resource_path("i18n"))
+    monkeypatch.setattr(i18n, "_translator", translator)
+    monkeypatch.setattr(updates.update_install, "supported", lambda: True)
+    patch = updates.update_download.Patch("patch-v1.0.0-to-v99.0.0.zip", "", "0" * 64)
+    monkeypatch.setattr(updates.update_download, "find_patch", lambda r: patch)
+    name = f"{APP_ID}-v99.0.0-windows-x64.zip"
+    release = updates.Release(
+        "v99.0.0", "Notes", "github", updates.update_download.asset_url("github", "v99.0.0", name), name
+    )
+
+    class Inline:
+        def __init__(self, target, **kwargs):
+            self.start = target
+
+    monkeypatch.setattr(updates.threading, "Thread", Inline)
+    monkeypatch.setattr(updates.QStandardPaths, "writableLocation", lambda *_: str(tmp_path))
+    monkeypatch.setattr(updates.QFileDialog, "getSaveFileName", lambda *_: (str(tmp_path / name), ""))
+    requested = []
+
+    def transfer(asset, path, progress, cancellation, status, candidate):
+        requested.append(candidate)
+        if mode == "fallback" and candidate:
+            raise OSError("bad patch")
+        return path
+
+    monkeypatch.setattr(updates.update_download, "download_best", transfer)
+    process = Mock()
+    process.poll.return_value = None
+    prepare = Mock(return_value=updates.update_install.PendingInstall(tmp_path, tmp_path / name, process))
+    monkeypatch.setattr(updates.update_install, "prepare", prepare)
+    monkeypatch.setattr(updates.InfoBar, "success", Mock())
+    urls = []
+    monkeypatch.setattr(updates.QDesktopServices, "openUrl", lambda url: urls.append(url.host()))
+    window = Window()
+    controller = updates.UpdateController(window)
+    try:
+        controller._checked([release], "")
+        dialog = controller._dialog
+        assert isinstance(dialog.downloadButton, updates.PrimaryPushButton)
+        assert dialog.downloadButton.text() == "增量更新"
+        assert dialog.fullButton.text() == "下载完整包"
+        dialog.githubButton.click()
+        dialog.cnbButton.click()
+        assert urls == ["github.com", "cnb.cool"]
+        if mode == "manual":
+            dialog.fullButton.click()
+            assert requested == [None]
+            prepare.assert_not_called()
+        else:
+            dialog.downloadButton.click()
+            assert requested == ([patch, None] if mode == "fallback" else [patch])
+            assert prepare.call_args.args[1].name == (name if mode == "fallback" else patch.name)
+            assert (tmp_path / "commit").exists()
+    finally:
+        controller.shutdown()
         delete_qobjects(controller, window)

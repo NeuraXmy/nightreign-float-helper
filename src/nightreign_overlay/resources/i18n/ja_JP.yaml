@@ -247,14 +247,20 @@ updates:
   check_hint: GitHub / CNB で新しいバージョンを確認
   auto: 起動時に更新を確認
   available: 新しいバージョンがあります
-  install: ダウンロードしてインストール（{source}）
+  install: ダウンロードしてインストール
+  incremental: 差分更新
+  full_button: 完全版をダウンロード
+  github: GitHub から手動取得
+  cnb: CNB から手動取得
+  testing: GitHub と CNB のダウンロード速度を測定中…
+  patch: 差分（{source}）
+  full: 完全版（{source}）
+  fallback: 差分を適用できないため、完全版の取得先を選択中…
   auto_install_hint: ダウンロード後にバックアップ、インストール、再起動を行います。バックアップはアプリフォルダーの隣に保存し、個人ファイルと設定を保持します。
   preparing: バックアップ、展開、検証中です。
   install_blocked: 自動インストールを中止しました。現在のアプリは実行中です。保存先 {path}
   install_failed: 更新に失敗しました。起動しない場合は以下のバックアップから旧バージョンを起動してください。
   install_hint: ZIP 全体を新しいフォルダーに展開し、旧フォルダー内の個人ファイルを保管してください。
-  manual_hint: ダウンロードできない場合は、下の GitHub / CNB リンクから手動でダウンロードしてください。
-  download: ダウンロード（{source}）
   skip: このバージョンをスキップ
   close: 閉じる
   failed: GitHub / CNB から有効なバージョンを取得できませんでした。後でもう一度お試しください。

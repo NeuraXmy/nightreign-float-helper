@@ -137,7 +137,18 @@ def install() -> int:
         if not _parent_matches(parent, root):
             raise ValueError("Unexpected installer parent")
         old = inventory(previous)
-        new = extract(Path(job["archive"]), work / "stage", job["tag"], job["checksum"])
+        try:
+            new = extract(
+                Path(job["archive"]),
+                work / "stage",
+                job["tag"],
+                job["checksum"],
+                base=old if job["patch"] else None,
+            )
+        except Exception:
+            if job["patch"]:
+                (work / "patch-invalid").touch(exist_ok=False)
+            raise
         preflight(root, old, new, Path(job["data"]))
         if (work / "cancel").exists():
             return 0

@@ -12,9 +12,18 @@ from pathlib import Path
 from PyQt6.QtCore import QObject, QStandardPaths, QTimer, QUrl, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QDesktopServices, QTextDocument
 from PyQt6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QProgressBar, QVBoxLayout, QWidget
-from qfluentwidgets import BodyLabel, InfoBar, PushButton, SubtitleLabel, isDarkTheme, qconfig
+from qfluentwidgets import (
+    BodyLabel,
+    InfoBar,
+    PrimaryPushButton,
+    PushButton,
+    SubtitleLabel,
+    TransparentPushButton,
+    isDarkTheme,
+    qconfig,
+)
 
-from nightreign_overlay.core import update_install
+from nightreign_overlay.core import update_download, update_install
 from nightreign_overlay.core.app_config import AppConfig
 from nightreign_overlay.core.i18n import tr
 from nightreign_overlay.core.log import get_logger
@@ -35,6 +44,7 @@ log = get_logger(__name__)
 
 class ReleaseDialog(QDialog):
     downloadRequested = pyqtSignal(object)
+    fullRequested = pyqtSignal(object)
     skipRequested = pyqtSignal(object)
     closed = pyqtSignal()
 
@@ -82,17 +92,25 @@ class ReleaseDialog(QDialog):
         hint.setWordWrap(True)
         hint.setVisible(bool(hint.text()))
         layout.addWidget(hint)
-        links = BodyLabel(
-            f'<a href="{REPO_URL}/releases">GitHub</a> · '
-            f'<a href="https://cnb.cool/{CNB_REPO}/-/releases">CNB</a>',
-            self,
+        self.patch = update_download.find_patch(releases[0]) if self.auto_install else None
+        links = QHBoxLayout()
+        if self.auto_install:
+            self.fullButton = TransparentPushButton(tr("updates.full_button"), self)
+            self.fullButton.clicked.connect(lambda: self.fullRequested.emit(releases[0]))
+            links.addWidget(self.fullButton)
+        github = f"{REPO_URL}/releases"
+        if update:
+            github += f"/tag/{releases[0].tag}"
+        self.githubButton = TransparentPushButton(tr("updates.github"), self)
+        self.cnbButton = TransparentPushButton(tr("updates.cnb"), self)
+        self.githubButton.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(github)))
+        self.cnbButton.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl(f"https://cnb.cool/{CNB_REPO}/-/releases"))
         )
-        links.setOpenExternalLinks(True)
-        layout.addWidget(links)
-        fallback = BodyLabel(tr("updates.manual_hint"), self)
-        fallback.setWordWrap(True)
-        fallback.setVisible(bool(fallback.text()))
-        layout.addWidget(fallback)
+        links.addWidget(self.githubButton)
+        links.addWidget(self.cnbButton)
+        links.addStretch()
+        layout.addLayout(links)
         self.progressLabel = BodyLabel(self)
         self.progressLabel.setWordWrap(True)
         self.progressBar = QProgressBar(self)
@@ -103,13 +121,12 @@ class ReleaseDialog(QDialog):
         buttons = QHBoxLayout()
         if update:
             release = releases[0]
-            self.downloadButton = PushButton(
-                tr(
-                    "updates.install" if self.auto_install else "updates.download",
-                    source=SOURCE_NAMES[release.source],
-                ),
-                self,
+            label = (
+                tr("updates.incremental" if self.patch else "updates.install")
+                if self.auto_install
+                else tr("updates.full_button")
             )
+            self.downloadButton = PrimaryPushButton(label, self)
             self.downloadButton.setEnabled(bool(release.download_url))
             self.downloadButton.clicked.connect(lambda: self.downloadRequested.emit(release))
             buttons.addWidget(self.downloadButton)
@@ -135,6 +152,7 @@ class UpdateController(QObject):
     downloadProgress = pyqtSignal(object, object)
     busyChanged = pyqtSignal(bool)
     preparing = pyqtSignal()
+    transferStatus = pyqtSignal(str, str)
     installRequested = pyqtSignal()
 
     def __init__(
@@ -160,6 +178,8 @@ class UpdateController(QObject):
         self.downloadFinished.connect(self._downloaded)
         self.downloadProgress.connect(self._progress)
         self.preparing.connect(self._preparing)
+        self.transferStatus.connect(self._transfer_status)
+        self._transfer_label = ""
 
     def start(self, enabled: bool) -> None:
         if enabled:
@@ -225,6 +245,7 @@ class UpdateController(QObject):
             self._window.bring_to_front()
             self._dialog = ReleaseDialog(releases if history else releases[:1], not history, self._window)
             self._dialog.downloadRequested.connect(self._download)
+            self._dialog.fullRequested.connect(self._save_full)
             self._dialog.skipRequested.connect(self._skip_version)
             self._dialog.closed.connect(self._cancel_download)
             self._dialog.show()
@@ -240,10 +261,17 @@ class UpdateController(QObject):
             self._dialog.close()
 
     @pyqtSlot(object)
-    def _download(self, release: Release) -> None:
+    def _save_full(self, release: Release) -> None:
+        self._download(release, save_only=True)
+
+    @pyqtSlot(object)
+    def _download(self, release: Release, *, save_only: bool = False) -> None:
         if self._downloading:
             return
-        install = bool(self._dialog and self._dialog.auto_install and update_install.official(release))
+        install = bool(
+            not save_only and self._dialog and self._dialog.auto_install and update_install.official(release)
+        )
+        patch = self._dialog.patch if install else None
         failure_message = tr("updates.install_failed")
         if install:
             try:
@@ -261,6 +289,7 @@ class UpdateController(QObject):
             )
         if not filename:
             return
+        self._transfer_label = ""
         self._downloading = True
         self._downloaded_bytes = self._total_bytes = 0
         self._speed_samples.clear()
@@ -268,7 +297,7 @@ class UpdateController(QObject):
         self._speed_timer.start()
         cancellation = self._cancellation = DownloadCancellation()
         if self._dialog:
-            self._dialog.downloadButton.setEnabled(False)
+            self._set_buttons(False)
         self._progress(0, 0)
 
         def work() -> None:
@@ -279,48 +308,80 @@ class UpdateController(QObject):
                 release.source,
                 filename,
             )
-            try:
-                path = download_release(release, Path(filename), self.downloadProgress.emit, cancellation)
-            except DownloadCancelledError:
-                log.info(
-                    "Update download cancelled: version=%s source=%s elapsed=%.1fs",
-                    release.tag,
-                    release.source,
-                    time.monotonic() - started,
-                )
-                self.downloadFinished.emit(None, "")
-            except Exception as error:
-                log.warning(
-                    "Update download failed: version=%s source=%s elapsed=%.1fs error=%s",
-                    release.tag,
-                    release.source,
-                    time.monotonic() - started,
-                    error,
-                )
-                self.downloadFinished.emit(None, str(error))
-            else:
-                log.info(
-                    "Update download completed: version=%s source=%s destination=%s elapsed=%.1fs",
-                    release.tag,
-                    release.source,
-                    path,
-                    time.monotonic() - started,
-                )
-                if install:
-                    self.preparing.emit()
-                    try:
-                        pending = update_install.prepare(release, path, cancellation, failure_message)
-                    except DownloadCancelledError:
-                        self.downloadFinished.emit(None, "")
-                    except Exception as exc:
-                        log.exception("Update preparation failed")
-                        self.downloadFinished.emit(path, str(exc) or type(exc).__name__)
+            for candidate in [patch, None] if patch else [None]:
+                path = None
+                try:
+                    cancellation.check()
+                    destination = Path(filename)
+                    if candidate:
+                        destination = destination.with_name(candidate.name)
+                    if update_download.canonical(release):
+                        path = update_download.download_best(
+                            release,
+                            destination,
+                            self.downloadProgress.emit,
+                            cancellation,
+                            self.transferStatus.emit,
+                            candidate,
+                        )
                     else:
+                        path = download_release(
+                            release, destination, self.downloadProgress.emit, cancellation
+                        )
+                    log.info(
+                        "Update download completed: version=%s source=%s destination=%s elapsed=%.1fs",
+                        release.tag,
+                        release.source,
+                        path,
+                        time.monotonic() - started,
+                    )
+                    if install:
+                        self.preparing.emit()
+                        pending = update_install.prepare(release, path, cancellation, failure_message)
                         self.downloadFinished.emit(pending, "")
-                else:
-                    self.downloadFinished.emit(path, "")
+                    else:
+                        self.downloadFinished.emit(path, "")
+                    return
+                except DownloadCancelledError:
+                    log.info("Update download cancelled: version=%s source=%s", release.tag, release.source)
+                    self.downloadFinished.emit(None, "")
+                    return
+                except Exception as error:
+                    log.warning(
+                        "Update download failed: version=%s source=%s error=%s",
+                        release.tag,
+                        release.source,
+                        error,
+                    )
+                    if candidate and (path is None or isinstance(error, update_install.InvalidPatchError)):
+                        self.transferStatus.emit("fallback", "")
+                        continue
+                    self.downloadFinished.emit(path, str(error) or type(error).__name__)
+                    return
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _set_buttons(self, enabled: bool) -> None:
+        self._dialog.downloadButton.setEnabled(enabled)
+        if hasattr(self._dialog, "fullButton"):
+            self._dialog.fullButton.setEnabled(enabled)
+
+    @pyqtSlot(str, str)
+    def _transfer_status(self, kind: str, source: str) -> None:
+        if self._closed or not self._downloading or not self._dialog:
+            return
+        if not source:
+            self._speed_timer.stop()
+            self._dialog.progressBar.setRange(0, 0)
+            if kind == "fallback":
+                self._transfer_label = tr("updates.fallback")
+            self._dialog.progressLabel.setText(self._transfer_label or tr("updates.testing"))
+            return
+        self._transfer_label = tr(f"updates.{kind}", source=SOURCE_NAMES[source])
+        self._speed_samples.clear()
+        self._speed_samples.append((time.monotonic(), 0))
+        self._speed_timer.start()
+        self._progress(0, 0)
 
     @pyqtSlot()
     def _preparing(self) -> None:
@@ -371,7 +432,7 @@ class UpdateController(QObject):
             )
         else:
             text = tr("updates.downloading")
-        self._dialog.progressLabel.setText(f"{text} · {speed_text}")
+        self._dialog.progressLabel.setText(" · ".join(filter(None, [self._transfer_label, text, speed_text])))
 
     @pyqtSlot(object, str)
     def _downloaded(self, path: Path | update_install.PendingInstall | None, error: str) -> None:
@@ -385,7 +446,7 @@ class UpdateController(QObject):
                 if isinstance(path, update_install.PendingInstall):
                     path.cancel()
                 if self._dialog and hasattr(self._dialog, "downloadButton"):
-                    self._dialog.downloadButton.setEnabled(True)
+                    self._set_buttons(True)
                     self._dialog.progressBar.hide()
                     self._dialog.progressLabel.hide()
                 return
@@ -406,13 +467,13 @@ class UpdateController(QObject):
             return
         if path and error:
             if self._dialog:
-                self._dialog.downloadButton.setEnabled(True)
+                self._set_buttons(True)
                 self._dialog.progressBar.hide()
                 self._dialog.progressLabel.setText(tr("updates.install_blocked", path=path) + "\n" + error)
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
             return
         if self._dialog and hasattr(self._dialog, "downloadButton"):
-            self._dialog.downloadButton.setEnabled(True)
+            self._set_buttons(True)
             self._dialog.progressBar.setRange(0, 100)
             if path is None:
                 self._dialog.progressBar.hide()

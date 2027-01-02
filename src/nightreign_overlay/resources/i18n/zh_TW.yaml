@@ -251,14 +251,20 @@ updates:
   check_hint: 從 GitHub / CNB 檢查是否有版本更新
   auto: 啟用自動檢查更新
   available: 發現新版本
-  install: 下載並安裝（{source}）
+  install: 下載並安裝
+  incremental: 增量更新
+  full_button: 下載完整包
+  github: 前往 GitHub 手動下載
+  cnb: 前往 CNB 手動下載
+  testing: 正在測試 GitHub 和 CNB 的下載速度…
+  patch: 增量包（{source}）
+  full: 完整包（{source}）
+  fallback: 增量更新無法使用，正在為完整包選擇下載來源…
   auto_install_hint: 下載後將自動備份、安裝並重新啟動。備份位於程式目錄旁，個人檔案和設定會保留。
   preparing: 正在備份、解壓縮並驗證更新，請稍候。
   install_blocked: 無法自動安裝。原程式仍在執行，更新檔位於 {path}
   install_failed: 更新失敗。若助手無法啟動，請從以下備份目錄啟動舊版。
   install_hint: 請將完整 ZIP 解壓縮至新資料夾，保留舊目錄中的個人檔案。
-  manual_hint: 如果程式無法下載，請透過下方的 GitHub / CNB 連結自行下載。
-  download: 下載（{source}）
   skip: 略過此版本
   close: 關閉
   failed: 檢查失敗：GitHub 和 CNB 均未傳回有效版本，請稍後再試。

@@ -13,9 +13,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from nightreign_overlay.core.paths import user_data_dir
+from nightreign_overlay.core.update_download import canonical
 from nightreign_overlay.core.update_files import EXE, MANIFEST, backup
 from nightreign_overlay.core.updates import DownloadCancellation, Release, is_newer
-from nightreign_overlay.meta import APP_ID, APP_VERSION, CNB_REPO, GITHUB_REPO
+from nightreign_overlay.meta import APP_ID, APP_VERSION
 
 JOB_ENV = "NROH_INSTALL_JOB"
 
@@ -31,17 +32,11 @@ def supported() -> bool:
 
 
 def official(release: Release) -> bool:
-    name = f"{APP_ID}-{release.tag}-windows-x64.zip"
-    prefix = {
-        "github": f"https://github.com/{GITHUB_REPO}/releases/download",
-        "cnb": f"https://cnb.cool/{CNB_REPO}/-/releases/download",
-    }.get(release.source)
-    return bool(
-        prefix
-        and release.filename == name
-        and is_newer(release.tag, APP_VERSION)
-        and release.download_url == f"{prefix}/{release.tag}/{name}"
-    )
+    return canonical(release) and is_newer(release.tag, APP_VERSION)
+
+
+class InvalidPatchError(ValueError):
+    """Updater could not construct a valid target from this patch."""
 
 
 @dataclass
@@ -77,6 +72,7 @@ def prepare(
         tag=release.tag,
         archive=str(archive.absolute()),
         checksum=cancellation.checksum,
+        patch=archive.name in release.patches,
         args=[a for a in sys.argv[1:] if a in {"--game-launched", "--minimized", "--debug"}],
         failure=failure_message,
     )
@@ -93,6 +89,8 @@ def prepare(
             if process.poll() is not None:
                 error = work / "error.txt"
                 detail = error.read_text(encoding="utf-8") if error.exists() else "Installer exited"
+                if (work / "patch-invalid").exists():
+                    raise InvalidPatchError(detail)
                 raise OSError(f"{detail} ({work})")
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"Installer preparation timed out ({work})")
