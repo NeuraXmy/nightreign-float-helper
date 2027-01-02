@@ -268,6 +268,10 @@ updates:
   fallback: 增量更新不可用，正在为完整包选择下载源…
   auto_install_hint: 下载后自动安装并重启，保留个人文件和设置。旧版备份位于用户数据目录的 backups 文件夹。
   preparing: 正在备份、解压并校验更新，请稍候。
+  watcher_failed: 未能恢复游戏监听。请在通用设置里关闭再开启“跟随游戏启动和关闭”。如仍失败，请检查任务计划程序及 installer.log。
+  no_space: 磁盘空间不足。请检查下载、用户数据和程序所在磁盘的可用空间后重试。
+  access_denied: 无法读写更新文件。请关闭占用文件的程序并检查目录权限后重试。
+  patch_blocked: 增量包无法自动安装，请勿直接解压覆盖。原程序仍在运行，可下载完整包并解压到新目录。增量包位于 {path}
   install_blocked: 未能自动安装。原程序仍在运行，更新包保存在 {path}
   install_failed: 更新失败。若助手无法启动，请从以下备份目录启动旧版。
   install_hint: 请将完整 ZIP 解压到新文件夹，保留旧目录中的个人文件。

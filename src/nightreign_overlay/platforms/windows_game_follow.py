@@ -114,6 +114,7 @@ class LogonTask:
             if self.lookup():
                 # The watcher exits on its next poll. Stopping the task could kill the GUI child.
                 self.folder.DeleteTask(self.name, 0)
+                log.info("Game watcher task removed")
             return
         definition = self.service.NewTask(0)
         definition.Principal.UserId = self.user
@@ -134,8 +135,12 @@ class LogonTask:
         task = self.folder.RegisterTaskDefinition(self.name, definition, 6, self.user, None, 3)
         try:
             task.Run(None)
+            log.info("Game watcher task registered and started")
         except Exception:
-            self.folder.DeleteTask(self.name, 0)
+            try:
+                self.folder.DeleteTask(self.name, 0)
+            except Exception:
+                log.exception("Cannot remove game watcher task after startup failure")
             raise
 
 
@@ -179,31 +184,59 @@ def watch_game() -> int:
     exited = _event(_EXITED)
     try:
         if ctypes.get_last_error() != 183:  # ERROR_ALREADY_EXISTS
+            log.info("Game watcher started (poll=%ds cooldown=%ds)", POLL_SECONDS, COOLDOWN_SECONDS)
             _watch_loop(exited)
+        else:
+            log.info("Another watcher is already running")
     finally:
         _kernel.CloseHandle(exited)
     return 0
 
 
 def _watch_loop(exited: int) -> None:
-    from comtypes import COMError
-
-    task = LogonTask()
+    task = None
+    failures = 0
     deadline = 0.0
     was_running = False
+    child = None
     while True:
         try:
-            if event_exists(UPDATE_EVENT) or not task.enabled():
+            if event_exists(UPDATE_EVENT):
+                log.info("Stopping watcher for update")
+                return
+            if task is None:
+                task = LogonTask()
+            if not task.enabled():
+                log.info("Watcher task disabled or removed")
                 return
             running = helper_running()
-            if _kernel.WaitForSingleObject(exited, 0) == 0 or (was_running and not running):
+            if child is not None:
+                if running:
+                    child = None
+                elif (code := child.poll()) is not None:
+                    if code:
+                        log.error("Auto-launched helper exited before being detected (exit=%d)", code)
+                    child = None
+            signal = _kernel.WaitForSingleObject(exited, 0)
+            if signal == -1:
+                raise ctypes.WinError(ctypes.get_last_error())
+            if signal == 0 or (was_running and not running):
+                log.info("Helper closed; pausing automatic launch for %ds", COOLDOWN_SECONDS)
                 deadline = time.monotonic() + COOLDOWN_SECONDS
             was_running = running
-            if not running and time.monotonic() >= deadline and game_running():
+            if not running and child is None and time.monotonic() >= deadline and game_running():
                 deadline = time.monotonic() + COOLDOWN_SECONDS
-                subprocess.Popen(
+                log.info("Game detected; starting helper")
+                child = subprocess.Popen(
                     command("--game-launched"), env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
                 )
-        except (OSError, COMError):
-            log.exception("Game watcher poll failed")
+            if failures:
+                log.info("Game watcher recovered after %d failed polls", failures)
+                failures = 0
+        except Exception:
+            # Task Scheduler can be unavailable at login or invalidate an existing COM proxy.
+            task = None
+            failures += 1
+            if failures == 1 or failures % 12 == 0:
+                log.exception("Game watcher poll failed (%d); retrying in %ds", failures, POLL_SECONDS)
         time.sleep(POLL_SECONDS)

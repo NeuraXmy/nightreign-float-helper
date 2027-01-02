@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import errno
 import json
 import os
 import re
@@ -15,7 +16,8 @@ from ctypes import wintypes as wt
 from pathlib import Path
 from uuid import uuid4
 
-from nightreign_overlay.core.paths import log_dir, user_data_dir
+from nightreign_overlay.core.log import get_logger
+from nightreign_overlay.core.paths import user_data_dir
 from nightreign_overlay.core.update_files import (
     EXE,
     RollbackError,
@@ -39,6 +41,7 @@ from nightreign_overlay.platforms.windows_game_follow import (
     event_exists,
 )
 
+log = get_logger(__name__)
 _ACK = "NROH_UPDATE_STARTED"
 _kernel.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
 _kernel.OpenProcess.restype = wt.HANDLE
@@ -62,9 +65,14 @@ def confirm_startup() -> None:
     if not re.fullmatch("[0-9a-f]{32}", token):
         return
     handle = _kernel.OpenEventW(2, False, f"Local\\{APP_ID}-{token}-{APP_VERSION}")
-    if handle:
-        _kernel.SetEvent(handle)
-        _kernel.CloseHandle(handle)
+    if not handle:
+        log.error("Cannot open update startup event: %s", ctypes.get_last_error())
+        return
+    if not _kernel.SetEvent(handle):
+        log.error("Cannot acknowledge update startup: %s", ctypes.get_last_error())
+    else:
+        log.info("Confirmed startup of %s to installer", APP_VERSION)
+    _kernel.CloseHandle(handle)
 
 
 def _restart(root: Path, args: list[str], tag: str) -> None:
@@ -102,17 +110,29 @@ def _wait_commit(work: Path, parent: int) -> bool:
 
 
 def _record(work: Path, exc: Exception) -> None:
+    log.error("Installer error in %s: %s", work.name, exc, exc_info=True)
     with suppress(OSError), (work / "error.txt").open("x", encoding="utf-8") as stream:
         stream.write(f"{type(exc).__name__}: {exc}")
-    with (
-        suppress(OSError),
-        (log_dir() / f"update-{time.time_ns()}.log").open("x", encoding="utf-8") as stream,
-    ):
-        stream.write(f"{APP_VERSION} / {type(exc).__name__}: {exc}")
+
+
+def _resume_watcher() -> None:
+    for attempt in range(3):
+        try:
+            task = LogonTask().lookup()
+            if task and task.Enabled:
+                task.Run(None)
+                log.info("Requested game watcher restart")
+            return
+        except Exception:
+            if attempt == 2:
+                raise
+            log.warning("Could not resume game watcher, retrying", exc_info=True)
+            time.sleep(1)
 
 
 def install() -> int:
     if JOB_ENV not in os.environ:
+        log.error("Installer job is missing")
         return 1
     job = json.loads(os.environ.pop(JOB_ENV))
     previous = Path(sys.executable).parent
@@ -129,14 +149,18 @@ def install() -> int:
         or not work.name.startswith(f"{APP_ID}-backup-{APP_VERSION}-")
         or not is_newer(job["tag"], APP_VERSION)
     ):
+        log.error("Rejected installer job: invalid paths, parent, or version")
         return 1
+    log.info("Preparing update %s -> %s (patch=%s)", APP_VERSION, job["tag"], job["patch"])
     parent = _kernel.OpenProcess(0x101000, False, job["pid"])
     if not parent:
+        log.error("Cannot open parent process: %s", ctypes.get_last_error())
         return 1
     guard = None
     resume = False
     stopped = False
     failure = None
+    watcher_failed = False
     new = {}
     scratch = None
     try:
@@ -153,26 +177,30 @@ def install() -> int:
                 job["checksum"],
                 base=old if job["patch"] else None,
             )
-        except Exception:
-            if job["patch"]:
+        except Exception as exc:
+            if job["patch"] and not isinstance(exc, OSError):
                 (work / "patch-invalid").touch(exist_ok=False)
             raise
         preflight(root, old, new, data)
         if (work / "cancel").exists():
             return 0
+        watching = event_exists(_EXITED)
         guard = _event(UPDATE_EVENT)
         if ctypes.get_last_error() == 183:
             raise OSError("An update is already running")
-        resume = event_exists(_EXITED)
+        resume = watching or event_exists(_EXITED)
         deadline = time.monotonic() + 20
         while event_exists(_EXITED):
             if time.monotonic() >= deadline:
                 raise TimeoutError("Game watcher did not stop")
             time.sleep(0.2)
+        log.info("Preflight passed; waiting for commit and parent shutdown")
         if not _wait_commit(work, parent):
+            log.info("Installation cancelled or handoff timed out")
             return 0
         stopped = True
         replace_runtime(root, scratch, old, new, lambda: _restart(root, job["args"], job["tag"]))
+        log.info("Updated runtime verified and startup confirmed: %s", job["tag"])
         # Cleanup is best effort. Never undo a successful restart because pruning failed.
         try:
             (work / "complete").touch(exist_ok=False)
@@ -181,12 +209,19 @@ def install() -> int:
             _record(work, exc)
     except Exception as exc:
         failure = exc
+        if not stopped and isinstance(exc, OSError):
+            with suppress(OSError):
+                if exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) in {39, 112}:
+                    (work / "no-space").touch(exist_ok=False)
+                elif isinstance(exc, PermissionError):
+                    (work / "access-denied").touch(exist_ok=False)
         _record(work, exc)
         if stopped:
             try:
                 if not isinstance(exc, RollbackError):
                     verify(root, old)
                     _restart(root, job["args"], APP_VERSION)
+                    log.info("Rollback verified and previous version restarted: %s", APP_VERSION)
                     with suppress(OSError):
                         (work / "restored").touch(exist_ok=False)
             except Exception as recovery:
@@ -198,10 +233,9 @@ def install() -> int:
             _kernel.CloseHandle(guard)
         if resume and not isinstance(failure, RollbackError):
             try:
-                task = LogonTask().lookup()
-                if task and task.Enabled:
-                    task.Run(None)
+                _resume_watcher()
             except Exception as exc:
+                watcher_failed = True
                 _record(work, exc)
         if scratch and not isinstance(failure, RollbackError):
             discard_generated(scratch / "stage", new)
@@ -210,4 +244,6 @@ def install() -> int:
                 scratch.rmdir()
     if failure and (work / "commit").exists():
         ctypes.windll.user32.MessageBoxW(None, f"{job['failure']}\n{previous}\n\n{failure}", APP_NAME, 0x10)
+    if watcher_failed and job.get("watcher_failure"):
+        ctypes.windll.user32.MessageBoxW(None, job["watcher_failure"], APP_NAME, 0x30)
     return int(failure is not None)

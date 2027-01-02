@@ -263,6 +263,10 @@ updates:
   fallback: Patch unavailable. Selecting a mirror for the full ZIP…
   auto_install_hint: The app will back up, install and restart. Backups are saved in the backups folder under your user data directory. Your files and settings are preserved.
   preparing: Backing up, unpacking and verifying the update…
+  watcher_failed: Could not restart the game watcher. Turn game follow off and on again in General settings. If this fails, check Task Scheduler and installer.log.
+  no_space: Insufficient space. Check the drives for downloads, user data and the app, then retry.
+  access_denied: Cannot access update files. Close apps using these files and check folder permissions before retrying.
+  patch_blocked: Patch installation stopped. Your app is still running. Do not unpack this patch manually. Download the full ZIP into a new folder instead. Patch saved to {path}
   install_blocked: Installation stopped. Your current app is still running. ZIP saved to {path}
   install_failed: Update failed. If the app does not restart, launch the previous version from this backup folder.
   install_hint: Extract the entire ZIP into a new folder. Keep any personal files in the old folder.

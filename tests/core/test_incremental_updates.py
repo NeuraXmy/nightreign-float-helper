@@ -1,5 +1,6 @@
 """Offline release-to-install tests using the real artifact layout."""
 
+import errno
 import hashlib
 import io
 import json
@@ -172,3 +173,46 @@ def test_previous_versions_only_include_three_older_stable_tags(monkeypatch, tmp
     result = builder.previous("repo/app", "v2.0.0")
     assert calls == ["v1.0.3", "v1.0.2", "v1.0.1"]
     assert [r["tag"] for r in result] == ["v1.0.3"]
+
+
+@pytest.mark.parametrize("error", [PermissionError(), OSError(errno.ENOSPC, "full")])
+def test_local_failure_does_not_retry_another_mirror(error, monkeypatch, tmp_path):
+    monkeypatch.setattr(downloads, "_speed", lambda url: 1)
+    transfer = Mock(side_effect=error)
+    monkeypatch.setattr(downloads, "download_release", transfer)
+    with pytest.raises(OSError):
+        downloads.download_best(
+            release(), tmp_path / "app.zip", Mock(), updates.DownloadCancellation(), Mock()
+        )
+    transfer.assert_called_once()
+
+
+def test_wrong_base_tries_second_mirror_before_full(monkeypatch, tmp_path):
+    monkeypatch.setattr(downloads, "_speed", lambda url: 1)
+    sources = []
+
+    def transfer(asset, destination, *args):
+        sources.append(asset.source)
+        with zipfile.ZipFile(destination, "w") as archive:
+            archive.comment = b"other" if asset.source == "github" else b"ours"
+        return destination
+
+    monkeypatch.setattr(downloads, "download_release", transfer)
+    patch = downloads.Patch("patch-v1.0.0-to-v2.0.0.zip", "", "ours")
+    downloads.download_best(
+        release(), tmp_path / patch.name, Mock(), updates.DownloadCancellation(), Mock(), patch
+    )
+    assert sources == ["github", "cnb"]
+
+
+def test_use_mirror_digests_when_primary_metadata_is_incomplete(monkeypatch):
+    name = "patch-v1.0.0-to-v2.0.0.zip"
+    github = replace(release(), patches={name: ""})
+    cnb = replace(release(), source="cnb", digest="sha256:" + "a" * 64, patches={name: "sha256:" + "b" * 64})
+    monkeypatch.setattr(
+        updates, "fetch_releases", lambda source, deadline: [github if source == "github" else cnb]
+    )
+    best = updates.check_releases()[0]
+    assert best.source == "github"
+    assert best.digest == cnb.digest
+    assert best.patches == cnb.patches

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import tempfile
 import threading
 import time
@@ -9,7 +10,7 @@ from collections import deque
 from html import escape
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, QStandardPaths, QTimer, QUrl, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import QObject, QStandardPaths, Qt, QTimer, QUrl, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QDesktopServices, QTextDocument
 from PyQt6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QProgressBar, QVBoxLayout, QWidget
 from qfluentwidgets import (
@@ -40,6 +41,16 @@ from nightreign_overlay.meta import APP_VERSION, CNB_REPO, REPO_URL
 from nightreign_overlay.ui.markdown import MarkdownTextBrowser, configure_markdown_browser
 
 log = get_logger(__name__)
+
+
+def _failure_detail(exc: Exception) -> str:
+    if isinstance(exc, OSError) and (
+        exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) in {39, 112}
+    ):
+        return tr("updates.no_space")
+    if isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in {32, 33}:
+        return tr("updates.access_denied")
+    return str(exc) or type(exc).__name__
 
 
 class ReleaseDialog(QDialog):
@@ -117,6 +128,7 @@ class ReleaseDialog(QDialog):
         layout.addLayout(links)
         self.progressLabel = BodyLabel(self)
         self.progressLabel.setWordWrap(True)
+        self.progressLabel.setTextFormat(Qt.TextFormat.PlainText)
         self.progressBar = QProgressBar(self)
         self.progressLabel.hide()
         self.progressBar.hide()
@@ -188,6 +200,10 @@ class UpdateController(QObject):
         self.preparing.connect(self._preparing)
         self.transferStatus.connect(self._transfer_status)
         self._transfer_label = ""
+
+    @property
+    def download_active(self) -> bool:
+        return self._downloading
 
     def start(self, enabled: bool) -> None:
         if enabled:
@@ -289,7 +305,8 @@ class UpdateController(QObject):
                 downloads.mkdir(parents=True, exist_ok=True)
                 filename = str(Path(tempfile.mkdtemp(dir=downloads, prefix="Nightreign-")) / release.filename)
             except OSError as exc:
-                InfoBar.error(tr("updates.title"), str(exc), parent=self._window)
+                log.exception("Cannot create update download directory")
+                InfoBar.error(tr("updates.title"), _failure_detail(exc), parent=self._window)
                 return
         else:
             filename, _ = QFileDialog.getSaveFileName(
@@ -339,7 +356,7 @@ class UpdateController(QObject):
                     log.info(
                         "Update download completed: version=%s source=%s destination=%s elapsed=%.1fs",
                         release.tag,
-                        release.source,
+                        cancellation.source or release.source,
                         path,
                         time.monotonic() - started,
                     )
@@ -351,20 +368,34 @@ class UpdateController(QObject):
                         self.downloadFinished.emit(path, "")
                     return
                 except DownloadCancelledError:
-                    log.info("Update download cancelled: version=%s source=%s", release.tag, release.source)
+                    log.info(
+                        "Update download cancelled: version=%s source=%s",
+                        release.tag,
+                        cancellation.source or release.source,
+                    )
                     self.downloadFinished.emit(None, "")
                     return
                 except Exception as error:
                     log.warning(
-                        "Update download failed: version=%s source=%s error=%s",
+                        "Update %s failed: version=%s source=%s asset=%s error=%s",
+                        "preparation" if path else "download",
                         release.tag,
-                        release.source,
+                        cancellation.source or release.source,
+                        candidate.name if candidate else release.filename,
                         error,
+                        exc_info=True,
                     )
-                    if candidate and (path is None or isinstance(error, update_install.InvalidPatchError)):
+                    if candidate and (
+                        (path is None and not update_download.local_failure(error))
+                        or isinstance(error, update_install.InvalidPatchError)
+                    ):
+                        log.info("Falling back to full ZIP for %s", release.tag)
                         self.transferStatus.emit("fallback", "")
                         continue
-                    self.downloadFinished.emit(path, str(error) or type(error).__name__)
+                    detail = _failure_detail(error)
+                    if path is None and not update_download.local_failure(error):
+                        detail = tr("updates.download_failed") + "\n" + detail[:300]
+                    self.downloadFinished.emit(path, detail)
                     return
 
         threading.Thread(target=work, daemon=True).start()
@@ -465,8 +496,9 @@ class UpdateController(QObject):
             try:
                 path.commit()
             except OSError as exc:
+                log.exception("Installer handoff failed")
                 path.cancel()
-                error = str(exc)
+                error = _failure_detail(exc)
                 path = path.archive
             else:
                 self.installRequested.emit()
@@ -477,7 +509,8 @@ class UpdateController(QObject):
             if self._dialog:
                 self._set_buttons(True)
                 self._dialog.progressBar.hide()
-                self._dialog.progressLabel.setText(tr("updates.install_blocked", path=path) + "\n" + error)
+                key = "updates.patch_blocked" if path.name.startswith("patch-") else "updates.install_blocked"
+                self._dialog.progressLabel.setText(tr(key, path=path) + "\n" + error)
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
             return
         if self._dialog and hasattr(self._dialog, "downloadButton"):
@@ -485,13 +518,16 @@ class UpdateController(QObject):
             self._dialog.progressBar.setRange(0, 100)
             if path is None:
                 self._dialog.progressBar.hide()
-                self._dialog.progressLabel.setText(tr("updates.download_failed"))
+                self._dialog.progressLabel.setText(error or tr("updates.download_failed"))
             else:
                 self._dialog.progressBar.setValue(100)
                 self._dialog.progressLabel.setText(tr("updates.saved", path=path))
         if path is None:
             InfoBar.error(
-                tr("updates.title"), tr("updates.download_failed"), parent=self._window, duration=8000
+                tr("updates.title"),
+                escape(error or tr("updates.download_failed")),
+                parent=self._window,
+                duration=8000,
             )
         else:
             InfoBar.success(

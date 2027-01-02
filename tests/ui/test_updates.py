@@ -337,7 +337,7 @@ def test_installer_handoff_requires_live_worker_and_uncancelled_dialog(qapp, tmp
         delete_qobjects(controller, window)
 
 
-@pytest.mark.parametrize("mode", ["patch", "fallback", "manual"])
+@pytest.mark.parametrize("mode", ["patch", "fallback", "manual", "denied"])
 def test_incremental_primary_action_and_full_save_only(qapp, monkeypatch, tmp_path, mode):
     from unittest.mock import Mock
 
@@ -365,6 +365,8 @@ def test_incremental_primary_action_and_full_save_only(qapp, monkeypatch, tmp_pa
 
     def transfer(asset, path, progress, cancellation, status, candidate):
         requested.append(candidate)
+        if mode == "denied":
+            raise PermissionError("locked")
         if mode == "fallback" and candidate:
             raise OSError("bad patch")
         return path
@@ -375,6 +377,7 @@ def test_incremental_primary_action_and_full_save_only(qapp, monkeypatch, tmp_pa
     prepare = Mock(return_value=updates.update_install.PendingInstall(tmp_path, tmp_path / name, process))
     monkeypatch.setattr(updates.update_install, "prepare", prepare)
     monkeypatch.setattr(updates.InfoBar, "success", Mock())
+    monkeypatch.setattr(updates.InfoBar, "error", Mock())
     urls = []
     monkeypatch.setattr(updates.QDesktopServices, "openUrl", lambda url: urls.append(url.host()))
     window = Window()
@@ -391,7 +394,13 @@ def test_incremental_primary_action_and_full_save_only(qapp, monkeypatch, tmp_pa
         dialog.githubButton.click()
         dialog.cnbButton.click()
         assert urls == ["github.com", "cnb.cool"]
-        if mode == "manual":
+        if mode == "denied":
+            dialog.downloadButton.click()
+            assert requested == [patch]
+            prepare.assert_not_called()
+            assert "权限" in dialog.progressLabel.text()
+            assert dialog.downloadButton.isEnabled()
+        elif mode == "manual":
             dialog.fullButton.click()
             assert requested == [None]
             prepare.assert_not_called()

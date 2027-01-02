@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import re
@@ -130,11 +131,29 @@ def backup(root: Path, target: Path, check: Callable[[], None]) -> None:
 
 def _space(path: Path, size: int) -> None:
     if shutil.disk_usage(path).free < size + 64 * 1024**2:
-        raise OSError("Insufficient disk space")
+        raise OSError(errno.ENOSPC, "Insufficient disk space", str(path))
 
 
 def extract(
     archive: Path, stage: Path, tag: str, checksum: str, *, base: dict[str, str] | None = None
+) -> dict[str, str]:
+    """Track the actual bytes written so even a corrupt archive can be cleaned up safely."""
+    written = {}
+    try:
+        return _extract(archive, stage, tag, checksum, base, written)
+    except Exception:
+        if written:
+            discard_generated(stage, written)
+        raise
+
+
+def _extract(
+    archive: Path,
+    stage: Path,
+    tag: str,
+    checksum: str,
+    base: dict[str, str] | None,
+    written: dict[str, str],
 ) -> dict[str, str]:
     """Read from the same handle we verified. Never extract arbitrary ZIP paths."""
     with archive.open("rb") as stream:
@@ -165,14 +184,22 @@ def extract(
                 ):
                     raise ValueError(f"Unexpected ZIP entry: {name!r}")
                 names.add(name.casefold())
-                dest = stage / name
+                dest = checked_path(stage, name)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 with z.open(member) as source, dest.open("xb") as output:
-                    shutil.copyfileobj(source, output, 1024**2)
+                    hasher = hashlib.sha256()
+                    try:
+                        while block := source.read(1024**2):
+                            output.write(block)
+                            hasher.update(block)
+                    finally:
+                        written[name] = hasher.hexdigest()
     files = inventory(stage, tag)
     # The other target files already exist and are verified by preflight and after replacement.
     required = {n: h for n, h in files.items() if base is None or base.get(n) != h}
-    if set(required) != {p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()}:
+    if required != written or set(required) != {
+        p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()
+    }:
         raise ValueError("ZIP contents differ from manifest")
     verify(stage, required)
     return files
@@ -286,7 +313,16 @@ def discard_backup(work: Path) -> None:
         discard_generated(previous, {MANIFEST: manifest})
         if previous.exists():
             return
-        for name in ("ready", "commit", "complete", "cancel", "patch-invalid", "restored"):
+        for name in (
+            "ready",
+            "commit",
+            "complete",
+            "cancel",
+            "patch-invalid",
+            "restored",
+            "no-space",
+            "access-denied",
+        ):
             if _marker(work, name):
                 (work / name).unlink()
         work.rmdir()

@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import sys
 import threading
-from logging.handlers import TimedRotatingFileHandler
+from logging.handlers import RotatingFileHandler, TimedRotatingFileHandler
 from pathlib import Path
 from types import TracebackType
 
@@ -23,6 +23,23 @@ _FORMAT = "%(asctime)s [%(process)d:%(threadName)s] [%(levelname)s] %(name)s: %(
 
 def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(name)
+
+
+def setup_worker_logging(filename: str) -> None:
+    """Keep helper processes out of the GUI's rotating app.log and diagnostics stream."""
+    from nightreign_overlay.core.paths import log_dir
+
+    logger = get_logger(ROOT_LOGGER_NAME)
+    logger.setLevel(logging.INFO)
+    try:
+        handler = RotatingFileHandler(
+            log_dir() / filename, maxBytes=512 * 1024, backupCount=2, encoding="utf-8"
+        )
+    except OSError:
+        # A full or unavailable log directory must not prevent recovery.
+        return
+    handler.setFormatter(logging.Formatter(_FORMAT))
+    logger.addHandler(handler)
 
 
 def setup_logging(log_dir: Path, level: str = "INFO") -> None:

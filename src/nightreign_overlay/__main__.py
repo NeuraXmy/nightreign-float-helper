@@ -10,7 +10,7 @@ import sys
 from collections.abc import Sequence
 
 from nightreign_overlay.core.crash_diagnostics import record_fatal_tracebacks
-from nightreign_overlay.core.log import get_logger, setup_logging
+from nightreign_overlay.core.log import get_logger, setup_logging, setup_worker_logging
 from nightreign_overlay.core.native_dumps import configure_windows_minidumps
 from nightreign_overlay.core.paths import DATA_DIR_ENV, log_dir
 from nightreign_overlay.core.runtime_diagnostics import event, snapshot_tls
@@ -56,14 +56,24 @@ def main() -> int:
     if args.data_dir:
         os.environ[DATA_DIR_ENV] = os.path.abspath(args.data_dir)
     if args.watch_game and sys.platform == "win32":
-        from nightreign_overlay.platforms.windows_game_follow import watch_game
+        setup_worker_logging("game-watcher.log")
+        try:
+            from nightreign_overlay.platforms.windows_game_follow import watch_game
 
-        return watch_game()
+            return watch_game()
+        except Exception:
+            log.exception("Game watcher terminated unexpectedly")
+            return 1
     if sys.platform == "win32" and getattr(sys, "frozen", False):
         from nightreign_overlay.platforms.windows_update import blocked, install
 
         if sys.argv[1:] == ["--install-update"]:
-            return install()
+            setup_worker_logging("installer.log")
+            try:
+                return install()
+            except Exception:
+                log.exception("Installer terminated unexpectedly")
+                return 1
         if blocked():
             return 0
     directory = log_dir()

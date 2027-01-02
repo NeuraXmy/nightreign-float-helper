@@ -104,7 +104,13 @@ def test_watcher_cooldown_and_manual_presence(follow, monkeypatch):
 
 
 def test_auto_exit_only_after_buffer_with_task_enabled(follow, monkeypatch):
-    app = SimpleNamespace(_started_at=100, _shut_down=False, quit=Mock())
+    app = SimpleNamespace(
+        _exit_check_failures=0,
+        _started_at=100,
+        _shut_down=False,
+        updates=SimpleNamespace(download_active=False),
+        quit=Mock(),
+    )
     game = Mock(return_value=False)
     task = Mock()
     monkeypatch.setattr(follow, "game_running", game)
@@ -113,6 +119,10 @@ def test_auto_exit_only_after_buffer_with_task_enabled(follow, monkeypatch):
     Application._check_game_exit(app)
     game.assert_not_called()
     monkeypatch.setattr("nightreign_overlay.app.time", SimpleNamespace(monotonic=lambda: 160))
+    game.side_effect = OSError("session unavailable")
+    Application._check_game_exit(app)
+    app.quit.assert_not_called()
+    game.side_effect = None
     task.enabled.return_value = False
     Application._check_game_exit(app)
     task.enabled.return_value = True
@@ -120,6 +130,10 @@ def test_auto_exit_only_after_buffer_with_task_enabled(follow, monkeypatch):
     Application._check_game_exit(app)
     app.quit.assert_not_called()
     game.return_value = False
+    app.updates.download_active = True
+    Application._check_game_exit(app)
+    app.quit.assert_not_called()
+    app.updates.download_active = False
     Application._check_game_exit(app)
     app.quit.assert_called_once()
 
@@ -150,3 +164,44 @@ def test_local_switch_placement_reset_and_failure(follow, store, qapp, monkeypat
         assert changes == [True, False]
     finally:
         delete_qobjects(page, manager)
+
+
+def test_watcher_reconnects_after_scheduler_outage(follow, monkeypatch, caplog):
+    task = Mock()
+    task.enabled.side_effect = [True, False]
+    connect = Mock(side_effect=[OSError("scheduler offline"), task])
+    monkeypatch.setattr(follow, "LogonTask", connect)
+    monkeypatch.setattr(follow, "game_running", lambda: False)
+    sleep = Mock()
+    monkeypatch.setattr(follow, "time", SimpleNamespace(monotonic=lambda: 0, sleep=sleep))
+    with caplog.at_level("INFO", logger=follow.log.name):
+        follow.watch_game()
+    assert connect.call_count == 2
+    assert sleep.call_args_list == [call(5), call(5)]
+    assert "scheduler offline" in caplog.text
+    assert "recovered" in caplog.text
+
+
+def test_watcher_records_failed_child_and_honors_cooldown(follow, monkeypatch, caplog):
+    task = Mock()
+    task.enabled.side_effect = [True, True, True, False]
+    monkeypatch.setattr(follow, "LogonTask", lambda: task)
+    monkeypatch.setattr(follow, "game_running", lambda: True)
+    monkeypatch.setattr(follow, "time", SimpleNamespace(monotonic=lambda: 0, sleep=Mock()))
+    launch = Mock()
+    launch.return_value.poll.return_value = 7
+    monkeypatch.setattr(follow.subprocess, "Popen", launch)
+    follow.watch_game()
+    launch.assert_called_once()
+    assert "exit=7" in caplog.text
+
+
+def test_installer_retries_watcher_restart(follow, monkeypatch):
+    from nightreign_overlay.platforms import windows_update as installer
+
+    task = Mock()
+    task.Run.side_effect = [OSError("busy"), None]
+    monkeypatch.setattr(installer, "LogonTask", lambda: SimpleNamespace(lookup=lambda: task))
+    monkeypatch.setattr(installer, "time", SimpleNamespace(sleep=Mock()))
+    installer._resume_watcher()
+    assert task.Run.call_count == 2

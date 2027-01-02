@@ -61,9 +61,14 @@ def stage(r):
     files.preflight(r.root, r.old, r.new, r.data)
 
 
-def test_prepare_launches_backup_from_user_data(runtime, monkeypatch):
+@pytest.mark.parametrize("override", [False, True])
+def test_prepare_launches_backup_from_user_data(runtime, monkeypatch, override):
     r = runtime
     r.data.mkdir()
+    if override:
+        monkeypatch.setenv(update_install.DATA_DIR_ENV, str(r.data))
+    else:
+        monkeypatch.delenv(update_install.DATA_DIR_ENV, raising=False)
     monkeypatch.setattr(update_install, "user_data_dir", lambda: r.data)
     monkeypatch.setattr(update_install, "sys", SimpleNamespace(executable=str(r.root / files.EXE), argv=[]))
     monkeypatch.setattr(update_install, "supported", lambda: True)
@@ -76,7 +81,7 @@ def test_prepare_launches_backup_from_user_data(runtime, monkeypatch):
     def launch(args, *, cwd, env):
         assert cwd.parent.parent == r.data.resolve() / "backups"
         assert args == [str(cwd / files.EXE), "--install-update"]
-        assert env[update_install.DATA_DIR_ENV] == str(r.data.resolve())
+        assert env.get(update_install.DATA_DIR_ENV) == (str(r.data.resolve()) if override else None)
         files.verify(cwd, r.old)
         assert not (cwd / r.user.relative_to(r.root)).exists()
         (cwd.parent / "ready").touch()
@@ -202,6 +207,7 @@ def test_invalid_packages_never_touch_installation(runtime, monkeypatch, failure
     with pytest.raises((OSError, ValueError)):
         files.extract(r.archive, r.stage, "v3.0.0" if failure == "version" else "v2.0.0", r.checksum)
     files.verify(r.root, r.old)
+    assert not r.stage.exists()
 
 
 @pytest.mark.parametrize("failure", ["collision", "edited", "data", "hardlink"])

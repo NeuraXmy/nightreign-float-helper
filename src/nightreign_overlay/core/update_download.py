@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import re
 import sys
@@ -86,7 +87,7 @@ def _parallel(query: Callable, cancellation: DownloadCancellation) -> dict:
         try:
             answer = query(source)
         except Exception as exc:
-            log.info("Update probe unavailable: %s (%s)", source, type(exc).__name__)
+            log.info("Update probe unavailable: %s (%s: %s)", source, type(exc).__name__, exc)
             answer = None
         results.put((source, answer))
 
@@ -113,7 +114,21 @@ def find_patch(release: Release) -> Patch | None:
     try:
         return select_patch(release, Path(sys.executable).parent / MANIFEST)
     except (OSError, ValueError, KeyError, TypeError):
+        log.warning("Cannot select patch from local inventory; using full ZIP", exc_info=True)
         return None
+
+
+def local_failure(exc: Exception) -> bool:
+    """Changing mirrors or fetching a larger ZIP cannot fix local write errors."""
+    return isinstance(
+        exc, (PermissionError, FileNotFoundError, FileExistsError, IsADirectoryError, NotADirectoryError)
+    ) or (
+        isinstance(exc, OSError)
+        and (
+            exc.errno in {errno.ENOSPC, errno.EROFS, errno.EFBIG, errno.ENAMETOOLONG}
+            or getattr(exc, "winerror", None) in {32, 33, 39, 112}
+        )
+    )
 
 
 def download_best(
@@ -141,6 +156,7 @@ def download_best(
             digest=expected,
             download_url=asset_url(source, release.tag, name),
         )
+        cancellation.source = source
         log.info("Downloading %s from %s", name, source)
         status("patch" if patch else "full", source)
         try:
@@ -148,12 +164,14 @@ def download_best(
             if patch:
                 with zipfile.ZipFile(path) as archive:
                     if archive.comment != patch.base.encode("ascii"):
-                        raise ValueError("Different base inventory")
+                        raise zipfile.BadZipFile("Different base inventory")
             return path
         except DownloadCancelledError:
             raise
-        except (OSError, HTTPException, zipfile.BadZipFile) as exc:
-            if i or isinstance(exc, (PermissionError, FileNotFoundError)):
+        except (OSError, HTTPException, zipfile.BadZipFile, ValueError) as exc:
+            cancellation.check()
+            if i or local_failure(exc):
+                log.warning("Transfer stopped: source=%s asset=%s reason=%s", source, name, exc)
                 raise
             log.warning("Download from %s failed, trying other mirror: %s", source, exc)
     raise OSError("No update mirrors")

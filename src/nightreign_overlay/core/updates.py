@@ -70,7 +70,9 @@ def _patches(assets: list, tag: str, runtime: dict) -> dict[str, str]:
         if not isinstance(asset, dict):
             continue
         name = asset.get("name") or ""
-        if not re.fullmatch(rf"patch-v?[0-9]+[.][0-9]+[.][0-9]+-to-{re.escape(tag)}[.]zip", name):
+        if not isinstance(name, str) or not re.fullmatch(
+            rf"patch-v?[0-9]+[.][0-9]+[.][0-9]+-to-{re.escape(tag)}[.]zip", name
+        ):
             continue
         try:
             full_size = int(runtime.get("size") or 0)
@@ -317,8 +319,14 @@ def check_releases(timeout: float = CHECK_TIMEOUT) -> list[Release]:
         )
         head = latest[0]
         for mirror in available:
-            if mirror[0].tag == head.tag and mirror[0].patches:
-                head = replace(head, patches=mirror[0].patches | head.patches)
+            other = mirror[0]
+            if other.tag != head.tag or other.filename != head.filename:
+                continue
+            patches = dict(head.patches)
+            for name, checksum in other.patches.items():
+                if not patches.get(name):
+                    patches[name] = checksum
+            head = replace(head, digest=head.digest or other.digest, patches=patches)
         return [head, *latest[1:]]
     raise ConnectionError("; ".join(f"{source.title()}: {error}" for source, error in errors.items()))
 
@@ -332,6 +340,7 @@ class DownloadCancellation:
 
     def __init__(self) -> None:
         self.checksum = ""
+        self.source = ""
         self._cancelled = threading.Event()
         self._lock = threading.Lock()
         self._response = None
@@ -445,5 +454,8 @@ def download_release(
         raise
     finally:
         if temporary is not None:
-            temporary.unlink(missing_ok=True)
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                log.warning("Could not remove partial download %s", temporary, exc_info=True)
     return destination

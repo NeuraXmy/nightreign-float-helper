@@ -76,7 +76,10 @@ class Application(QObject):
         if self.backend.supports_game_follow:
             from nightreign_overlay.platforms.windows_game_follow import Presence
 
-            self._presence = Presence()
+            try:
+                self._presence = Presence()
+            except OSError:
+                log.exception("Could not signal helper presence to game watcher")
         efficiency_only = self.config.cpu_scheduling.value == "efficiency_cores"
         cpu_scheduling = (
             self.backend.configure_cpu_scheduling(efficiency_only)
@@ -201,6 +204,8 @@ class Application(QObject):
         if self.backend.supports_game_follow and getattr(self._args, "game_launched", False):
             from nightreign_overlay.platforms.windows_game_follow import POLL_SECONDS
 
+            log.info("Launched by game watcher; enabling automatic exit checks")
+            self._exit_check_failures = 0
             self._follow_timer = QTimer(self)
             self._follow_timer.setTimerType(Qt.TimerType.PreciseTimer)
             self._follow_timer.timeout.connect(self._check_game_exit)
@@ -316,15 +321,19 @@ class Application(QObject):
 
         if self._shut_down or time.monotonic() - self._started_at < COOLDOWN_SECONDS:
             return
-        try:
-            if game_running():
-                return
-            if not LogonTask().enabled():
-                return
-        except Exception:
-            log.exception("Game exit check failed")
+        if self.updates.download_active:
             return
-        self.quit()
+        try:
+            should_exit = not game_running() and LogonTask().enabled()
+        except Exception:
+            self._exit_check_failures += 1
+            if self._exit_check_failures == 1 or self._exit_check_failures % 12 == 0:
+                log.exception("Game exit check failed; keeping the helper open")
+            return
+        self._exit_check_failures = 0
+        if should_exit:
+            log.info("Game closed; exiting automatically")
+            self.quit()
 
     def quit(self) -> None:
         self.window.prepare_quit()

@@ -158,8 +158,14 @@ class SettingsPage(ScrollPage):
             except Exception:
                 log.exception("Cannot change game watcher task")
                 item.valueChanged.disconnect(apply)
-                item.set(not value)
+                try:
+                    actual = task.enabled()
+                except Exception:
+                    actual = not value
+                item.set(actual)
                 item.valueChanged.connect(apply)
+                if actual == value:
+                    self.gameFollowChanged.emit(actual)
                 InfoBar.error(
                     tr("settings.follow_game.title"),
                     tr("settings.follow_game.failed"),
