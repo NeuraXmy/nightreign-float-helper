@@ -34,7 +34,7 @@
 
 主界面打开时可调整悬浮窗位置；显示方式、透明度等可在通用设置中调整。
 
-更新检查：关于页面提供更新日志、立即检查和启动时自动检查；带有 `runtime-files.json` 的 Windows 发布版可点击“下载并安装”。助手会在安装目录旁的 `nightreign-overlay-helper-backup-*/previous/` 备份旧版，校验后自动更新并重启。个人文件和用户设置会保留。若检测到同名个人文件或被修改的程序文件，助手会停止安装并提示 ZIP 位置。旧版没有清单时请完整解压到新文件夹。详见[自动更新和恢复](docs/architecture/startup.md#自动更新和恢复)。
+更新检查：关于页面提供更新日志、立即检查和启动时自动检查；带有 `runtime-files.json` 的 Windows 发布版优先显示“增量更新”，无匹配补丁时提供完整更新。下载会比较 GitHub 和 CNB 实际传输速度。可单独下载完整包或前往两个站点手动下载。助手会在安装目录旁的 `nightreign-overlay-helper-backup-*/previous/` 备份旧版，校验后自动更新并重启。个人文件和用户设置会保留。若检测到同名个人文件或被修改的程序文件，助手会停止安装并提示 ZIP 位置。旧版没有清单时请完整解压到新文件夹。详见[自动更新和恢复](docs/architecture/startup.md#自动更新和恢复)。
 
 ### 识别与问题反馈
 
@@ -117,4 +117,4 @@ uv run ruff format --check .
 
 第三方组件保留各自许可：SteamP2PInfo 为 MIT，MaaWin32Screencap 为 LGPLv3（含领先上游的修复，见声明），PyQt6-Fluent-Widgets 和 PyQt6 为 GPLv3。完整文本与说明见[第三方声明](src/nightreign_overlay/resources/licenses/THIRD-PARTY-NOTICES.md)及[对应源码获取与构建说明](src/nightreign_overlay/resources/licenses/SOURCE.md)。
 
-Windows 程序包附带 `licenses/`、`third-party/` 和 `SOURCE.md`；对应源码单独提供在同一 Release 的 `<版本>-sources.zip` 附件中。分发时保留完整程序文件夹，并提供对应源码下载入口。许可文本也可在“关于 → 许可证与源码”中离线查看。
+Windows 程序包附带 `licenses/`、`third-party/` 和 `SOURCE.md`；`licenses/source-manifest.json` 提供构建提交和依赖源码地址。分发时保留完整程序文件夹，并提供对应源码下载入口。许可文本也可在“关于 → 许可证与源码”中离线查看。

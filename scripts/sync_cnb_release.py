@@ -101,20 +101,13 @@ def sync() -> None:
         github = api("GET", f"https://api.github.com/repos/{upstream}/releases/tags/{tag}")
     prerelease = validate_release(github, tag)
     filename = f"nightreign-overlay-helper-{tag}-windows-x64.zip"
-    asset = next(a for a in github["assets"] if a["name"] == filename)
-    digest = asset.get("digest", "")
-    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
-        raise ValueError("GitHub SHA-256 digest is required")
-    url = asset["browser_download_url"]
-    if url != f"https://github.com/{upstream}/releases/download/{tag}/{filename}":
-        raise ValueError("Unexpected upstream download URL")
-    path = Path(filename)
-    transfer(url, path)
-    with path.open("rb") as stream:
-        actual = hashlib.file_digest(stream, "sha256").hexdigest()
-    if path.stat().st_size != asset["size"] or "sha256:" + actual != digest:
-        raise ValueError("Upstream runtime size or SHA-256 mismatch")
-    log(f"Verified upstream runtime: size={path.stat().st_size}, SHA-256={actual}")
+    selected = [next(a for a in github["assets"] if a["name"] == filename)]
+    selected.extend(
+        a
+        for a in github["assets"]
+        if re.fullmatch(rf"patch-v?[0-9]+[.][0-9]+[.][0-9]+-to-{re.escape(tag)}[.]zip", a["name"])
+    )
+    verified = [_download(asset, upstream, tag) for asset in selected]
     base = f"https://api.cnb.cool/{repo}/-/releases"
     try:
         release = api("GET", f"{base}/tags/{tag}", token)
@@ -135,6 +128,30 @@ def sync() -> None:
         release = api("POST", base, token, metadata)
     else:
         api("PATCH", f"{base}/{release['id']}", token, metadata)
+    for path, actual in verified:
+        _publish(path, actual, release, base, tag, token)
+
+
+def _download(asset: dict, upstream: str, tag: str) -> tuple[Path, str]:
+    filename = asset["name"]
+    digest = asset.get("digest", "")
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise ValueError("GitHub SHA-256 digest is required")
+    url = asset["browser_download_url"]
+    if url != f"https://github.com/{upstream}/releases/download/{tag}/{filename}":
+        raise ValueError("Unexpected upstream download URL")
+    path = Path(filename)
+    transfer(url, path)
+    with path.open("rb") as stream:
+        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    if path.stat().st_size != asset["size"] or "sha256:" + actual != digest:
+        raise ValueError("Upstream runtime size or SHA-256 mismatch")
+    log(f"Verified upstream runtime: size={path.stat().st_size}, SHA-256={actual}")
+    return path, actual
+
+
+def _publish(path: Path, actual: str, release: dict, base: str, tag: str, token: str) -> None:
+    filename = path.name
     existing = next((a for a in (release.get("assets") or []) if a["name"] == filename), None)
     if existing and existing.get("size") == path.stat().st_size and existing.get("hash_value") == actual:
         log("Matching runtime already published; skipped")

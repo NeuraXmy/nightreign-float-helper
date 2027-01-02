@@ -49,9 +49,7 @@ def test_mirror_creates_or_updates_release_and_preserves_matching_attachments(
             assert data["tag_name"] == ("v1.0.1-uploadcheck-123" if diagnostic else "v1.0.1")
             assert data["prerelease"] == (diagnostic or prerelease)
             assert data["body"].startswith("Notes")
-            assert (
-                "https://github.com/upstream/repo/releases/download/v1.0.1/v1.0.1-sources.zip" in data["body"]
-            )
+            assert "https://github.com/upstream/repo/tree/v1.0.1" in data["body"]
             assert data["access_token"] == "secret"
             if method == "POST":
                 assert data["target_commitish"] == "main"

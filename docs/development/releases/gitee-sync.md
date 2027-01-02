@@ -1,6 +1,6 @@
 # Gitee Release 镜像配置
 
-Gitee 仓库用于历史版本下载，只维护 Release、更新日志和附件，不推送 GitHub 源码或提交历史。Gitee 仅上传程序，不上传对应源码 ZIP；GitHub Release 继续保留程序和源码附件，镜像正文提供同版本源码的直达链接。
+Gitee 仓库用于历史版本下载，只维护 Release、更新日志和附件，不推送 GitHub 源码或提交历史。Gitee 仅上传程序，不上传对应源码 ZIP；GitHub 仓库保留源码，镜像正文提供同版本源码的直达链接。
 
 ## 首次配置
 
@@ -19,7 +19,7 @@ Gitee 仓库用于历史版本下载，只维护 Release、更新日志和附件
 
 GitHub 发布成功但镜像失败时，GitHub Release 保留可用，Actions 会明确显示镜像任务失败。配置好凭据、权限或配额后，手动运行同步 workflow，填写原 tag 即可重试，无需重建程序。相同名称和大小的附件跳过；同名而大小不符的附件会被替换。手动修改 GitHub Release 正文后，也通过此入口重新同步。
 
-同步不会复制 GitHub tag 对应的源码提交到 Gitee。因此 Gitee 自动生成的“源码”归档只是镜像仓库初始内容，**实际对应源码应从 GitHub 同版本 Release 下载 `<tag>-sources.zip` 附件**。
+同步不会复制 GitHub tag 对应的源码提交到 Gitee。因此 Gitee 自动生成的“源码”归档只是镜像仓库初始内容，**实际对应源码应从 GitHub 同版本标签获取**。
 
 ## 上传日志与网络诊断
 

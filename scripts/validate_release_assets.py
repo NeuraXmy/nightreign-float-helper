@@ -12,30 +12,33 @@ from pathlib import Path
 def validate_assets(directory: Path, tag: str) -> None:
     expected = {
         f"nightreign-overlay-helper-{tag}-windows-x64.zip",
-        f"{tag}-sources.zip",
     }
     actual = {path.name for path in directory.iterdir()}
     if actual != expected:
         raise ValueError(f"Expected release ZIPs {sorted(expected)}, got {sorted(actual)}")
 
     runtime_path = directory / f"nightreign-overlay-helper-{tag}-windows-x64.zip"
-    sources_path = directory / f"{tag}-sources.zip"
-    with zipfile.ZipFile(runtime_path) as runtime, zipfile.ZipFile(sources_path) as sources:
-        for archive in (runtime, sources):
-            if bad_file := archive.testzip():
-                raise ValueError(f"Corrupt release ZIP entry: {bad_file}")
+    with zipfile.ZipFile(runtime_path) as runtime:
         prefix = "nightreign-overlay-helper/"
-        for name in ("nightreign-overlay-helper.exe", "bin/NightreignP2PHelper.exe", "LICENSE"):
-            if not runtime.read(prefix + name):
+        inventory = json.loads(runtime.read(prefix + "runtime-files.json"))
+        if inventory["tag"] != tag or sorted(runtime.namelist()) != sorted(
+            prefix + n for n in [*inventory["files"], "runtime-files.json"]
+        ):
+            raise ValueError("Unexpected runtime inventory")
+        for name in (
+            "nightreign-overlay-helper.exe",
+            "bin/NightreignP2PHelper.exe",
+            "LICENSE",
+            "SOURCE.md",
+            "licenses/source-manifest.json",
+        ):
+            if not runtime.getinfo(prefix + name).file_size:
                 raise ValueError(f"Empty runtime file: {name}")
-        manifest = sources.read("manifest.json")
-        if runtime.read(prefix + "licenses/source-manifest.json") != manifest:
-            raise ValueError("Runtime and corresponding source manifests do not match")
-        project = json.loads(manifest)["project"]
-        with sources.open(project["archive"]) as snapshot:
-            if hashlib.file_digest(snapshot, "sha256").hexdigest() != project["sha256"]:
-                raise ValueError("Corresponding project source SHA-256 does not match")
-    print(f"Verified runtime and corresponding source ZIPs for {tag}")
+        for name, expected_hash in inventory["files"].items():
+            with runtime.open(prefix + name) as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != expected_hash:
+                    raise ValueError(f"Runtime SHA-256 mismatch: {name}")
+    print(f"Verified runtime ZIP for {tag}")
 
 
 def main() -> None:

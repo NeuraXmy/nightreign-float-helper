@@ -17,10 +17,8 @@ continue to apply to those components.
 - Source: https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PyQt6
 - The application uses the public PyQt6-Fluent-Widgets distribution, without
   local modifications. The exact version is recorded in `licenses/source-manifest.json`
-  and `uv.lock` in the source attachment. The separate `<version>-sources.zip`
-  Release attachment contains its source distribution, together with a matching
-  upstream repository archive containing editable Qt
-  resources. The pinned commit and hash are recorded in the manifest.
+  and the project's `uv.lock`. The manifest links to the source distribution
+  and the pinned upstream repository with editable Qt resources.
 - The upstream README additionally describes GPL use as being for
   “non-commercial project” and directs commercial users to
   https://qfluentwidgets.com/price. This notice preserves that statement; it
@@ -36,7 +34,7 @@ continue to apply to those components.
   local modifications; see `PyQt6-LICENSE.txt`.
 - Homepage: https://www.riverbankcomputing.com/software/pyqt/
 - The exact version, source URL and hash are recorded in `licenses/source-manifest.json`;
-  the corresponding source distribution is included in the separate `<version>-sources.zip` Release attachment.
+  use the pinned URL to obtain the matching source distribution.
 - Riverbank also offers commercial licenses. This release does not claim one.
   Qt itself is a separate dependency with its own licensing terms; this notice
   does not replace Qt's notices or constitute an audit of all bundled libraries.
@@ -79,7 +77,7 @@ continue to apply to those components.
 - pypinyin is used under the MIT License. See `pypinyin-LICENSE.txt`.
 - pykakasi is used under GPL-3.0-or-later. See `pykakasi-COPYING.txt` and
   `pykakasi-AUTHORS.txt` for the library and dictionary attributions.
-- The source attachment includes both locked upstream source distributions.
+- Both locked source distributions are linked in `licenses/source-manifest.json`.
 
 ## Source and redistribution
 

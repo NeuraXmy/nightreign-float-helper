@@ -71,10 +71,10 @@ jobs:
         shell: cmd
         run: call build.bat
 
-      - name: Verify release licenses and corresponding source
+      - name: Verify release licenses and source links
         run: uv run --no-sync python scripts/prepare_release_licenses.py --check
 
-      - name: Create runtime and source ZIPs
+      - name: Create runtime ZIP
         id: package
         run: uv run --no-sync python -m scripts.package_release
 
@@ -82,14 +82,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           path: ${{ steps.package.outputs.path }}
-          if-no-files-found: error
-          archive: false
-          retention-days: 30
-
-      - name: Upload corresponding source ZIP
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ steps.package.outputs.sources-path }}
           if-no-files-found: error
           archive: false
           retention-days: 30

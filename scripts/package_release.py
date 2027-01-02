@@ -1,4 +1,4 @@
-"""Create separate runtime and corresponding-source ZIPs from a verified build."""
+"""Package a verified Windows runtime."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import os
 import zipfile
 from pathlib import Path
 
-from scripts.prepare_release_licenses import ROOT, check_bundle, release_label, source_directory
+from scripts.prepare_release_licenses import ROOT, check_bundle, release_label
 
 from nightreign_overlay.core.update_files import inventory, write_inventory
 from nightreign_overlay.plugins.audio.defaults import BUNDLED_CUES, BUNDLED_LOOP_AUDIO
@@ -42,7 +42,7 @@ def create_zip(directory: Path, destination: Path, *, include_directory: bool) -
                 archive.write(path, path.relative_to(base).as_posix())
 
 
-def package(root: Path, bundle: Path) -> tuple[Path, Path]:
+def package(root: Path, bundle: Path) -> Path:
     check_bundle(root, bundle)
     for name in REQUIRED_RUNTIME_FILES:
         if not (bundle / name).is_file():
@@ -54,21 +54,18 @@ def package(root: Path, bundle: Path) -> tuple[Path, Path]:
     ):
         raise ValueError(f"Unsupported release label: {label!r}")
     runtime = bundle.parent / f"nightreign-overlay-helper-{label}-windows-x64.zip"
-    sources = bundle.parent / f"{label}-sources.zip"
     write_inventory(bundle, label)
     inventory(bundle, label)
     create_zip(bundle, runtime, include_directory=True)
-    create_zip(source_directory(bundle), sources, include_directory=False)
-    return runtime, sources
+    return runtime
 
 
 def main() -> None:
-    runtime, sources = package(ROOT, ROOT / "dist/nightreign-overlay-helper")
-    for path in (runtime, sources):
-        print(f"Created {path.name}: {path.stat().st_size / 1024**2:.2f} MiB")
+    runtime = package(ROOT, ROOT / "dist/nightreign-overlay-helper")
+    print(f"Created {runtime.name}: {runtime.stat().st_size / 1024**2:.2f} MiB")
     if output := os.environ.get("GITHUB_OUTPUT"):
         with Path(output).open("a", encoding="utf-8") as stream:
-            stream.write(f"name={runtime.stem}\npath={runtime}\nsources-path={sources}\n")
+            stream.write(f"name={runtime.stem}\npath={runtime}\n")
 
 
 if __name__ == "__main__":

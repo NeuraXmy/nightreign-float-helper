@@ -1,20 +1,15 @@
-"""Collect the named licenses and exact source archives; fail closed on drift."""
+"""Bundle license texts and pinned source locations without creating source archives."""
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import shutil
 import subprocess
-import tarfile
 import tomllib
-import urllib.request
-import zipfile
 from importlib.metadata import distribution
 from pathlib import Path
-from urllib.parse import quote, urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPENDENCIES = {
@@ -55,50 +50,6 @@ def check_tree(root: Path) -> None:
         raise ValueError("Release builds require a clean Git worktree; commit source changes first")
 
 
-def sha256(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def verify_hash(path: Path, expected: str) -> None:
-    if sha256(path) != expected:
-        raise ValueError(f"Source archive SHA-256 mismatch: {path.name}")
-
-
-def download_source(url: str, archive: Path, expected: str) -> None:
-    with urllib.request.urlopen(url, timeout=60) as response, archive.open("wb") as output:
-        shutil.copyfileobj(response, output)
-    verify_hash(archive, expected)
-
-
-def verify_fluent_resource_sources(sdist: Path, upstream: Path) -> None:
-    """The sdist contains generated resource.py, so also preserve its editable inputs."""
-    with tarfile.open(sdist) as package, zipfile.ZipFile(upstream) as repository:
-        prefix = repository.namelist()[0].split("/", 1)[0] + "/"
-        if not any(name.endswith(".qrc") for name in repository.namelist()):
-            raise ValueError("Fluent Widgets repository archive lacks editable Qt resources")
-        count = 0
-        for member in package.getmembers():
-            relative = member.name.split("/", 1)[-1]
-            if not relative.startswith("qfluentwidgets/") or not relative.endswith(".py"):
-                continue
-            stream = package.extractfile(member)
-            if stream is None:
-                raise ValueError(f"Missing Fluent Widgets source: {relative}")
-            with stream:
-                original = stream.read().replace(b"\r\n", b"\n")
-            candidate = repository.read(prefix + relative).replace(b"\r\n", b"\n")
-            if original != candidate:
-                raise ValueError(f"Fluent Widgets upstream source does not match sdist: {relative}")
-            count += 1
-        if not count:
-            raise ValueError("Fluent Widgets sdist has no Python source")
-
-
-def source_directory(bundle: Path) -> Path:
-    return bundle.parent / "release-sources"
-
-
 def release_label(root: Path) -> str:
     if os.environ.get("GITHUB_REF_TYPE") == "tag":
         return os.environ["GITHUB_REF_NAME"]
@@ -108,16 +59,32 @@ def release_label(root: Path) -> str:
 
 def source_notice(root: Path) -> str:
     legal = root / "src/nightreign_overlay/resources/licenses"
-    archive = f"{release_label(root)}-sources.zip"
-    location = f"../{archive}"
-    if os.environ.get("GITHUB_REF_TYPE") == "tag":
-        repository = os.environ.get("GITHUB_REPOSITORY", "NeuraXmy/nightreign-overlay-helper")
-        tag = quote(os.environ["GITHUB_REF_NAME"], safe="")
-        location = f"https://github.com/{repository}/releases/download/{tag}/{quote(archive, safe='')}"
-    return (legal / "SOURCE.md").read_text(encoding="utf-8") + (
-        f"\n## This build / 本次构建\n\n"
-        f"- Commit: `{git(root, 'rev-parse', 'HEAD')}`\n"
-        f"- Corresponding source / 对应源码: [{archive}]({location})\n"
+    project = source_manifest(root)["project"]
+    return (legal / "SOURCE.md").read_text(
+        encoding="utf-8"
+    ) + f"\n## This build / 本次构建\n\n[{project['commit']}]({project['url']})\n"
+
+
+def source_manifest(root: Path) -> dict:
+    revision = git(root, "rev-parse", "HEAD")
+    repository = os.environ.get("GITHUB_REPOSITORY", "NeuraXmy/nightreign-overlay-helper")
+    packages = locked_dependencies(root)
+    supplements = json.loads(
+        (root / "src/nightreign_overlay/resources/licenses/source-origins.json").read_bytes()
+    )
+    for name, record in supplements.items():
+        if record["version"] != packages[name]["version"]:
+            raise ValueError(f"Upstream resource source version does not match uv.lock: {name}")
+    dependencies = {}
+    for name, package in packages.items():
+        source = package["sdist"]
+        if not source["hash"].startswith("sha256:"):
+            raise ValueError("Expected SHA-256")
+        dependencies[name] = dict(version=package["version"], url=source["url"], sha256=source["hash"][7:])
+    return dict(
+        project=dict(commit=revision, url=f"https://github.com/{repository}/tree/{revision}"),
+        dependencies=dependencies,
+        supplements=supplements,
     )
 
 
@@ -151,53 +118,10 @@ def prepare(root: Path, bundle: Path) -> None:
     shutil.copyfile(root / "native/THIRD-PARTY-NOTICES.txt", third_party / "THIRD-PARTY-NOTICES.txt")
     shutil.copytree(root / "native/licenses", third_party / "licenses", dirs_exist_ok=True)
 
-    # Remove the previous layout from incremental local builds as well.
-    legacy_sources = bundle / "source"
-    if legacy_sources.exists():
-        shutil.rmtree(legacy_sources)
-    sources = source_directory(bundle)
-    if sources.exists():
-        shutil.rmtree(sources)
-    sources.mkdir(parents=True)
-    revision = git(root, "rev-parse", "HEAD")
-    snapshot = sources / "nightreign-overlay-helper-source.zip"
-    subprocess.run(
-        ["git", "archive", "--format=zip", f"--output={snapshot.resolve()}", revision],
-        cwd=root,
-        check=True,
+    (bundle / "licenses/source-manifest.json").write_text(
+        json.dumps(source_manifest(root), indent=2) + "\n", encoding="utf-8"
     )
-    manifest = {
-        "project": {"commit": revision, "archive": snapshot.name, "sha256": sha256(snapshot)},
-        "dependencies": {},
-    }
-    for name, package in packages.items():
-        sdist = package["sdist"]
-        filename = Path(urlparse(sdist["url"]).path).name
-        archive = sources / filename
-        algorithm, expected = sdist["hash"].split(":", 1)
-        if algorithm != "sha256":
-            raise ValueError(f"Unsupported source hash algorithm: {algorithm}")
-        # uv.lock supplies the exact source URL and hash; never substitute a moving branch.
-        download_source(sdist["url"], archive, expected)
-        manifest["dependencies"][name] = {
-            "version": package["version"],
-            "url": sdist["url"],
-            "archive": filename,
-            "sha256": expected,
-        }
-    supplements = json.loads((legal / "source-origins.json").read_text(encoding="utf-8"))
-    for name, record in supplements.items():
-        if record["version"] != packages[name]["version"]:
-            raise ValueError(f"Review and pin the upstream resource source for {name}")
-        download_source(record["url"], sources / record["archive"], record["sha256"])
-    manifest["supplements"] = supplements
-    (sources / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    shutil.copyfile(sources / "manifest.json", bundle / "licenses/source-manifest.json")
-    shutil.copyfile(bundle / "SOURCE.md", sources / "SOURCE.md")
-    shutil.copyfile(root / "LICENSE", sources / "LICENSE")
     check_tree(root)
-    if git(root, "rev-parse", "HEAD") != revision:
-        raise ValueError("Git revision changed while preparing release sources")
     check_bundle(root, bundle)
 
 
@@ -216,47 +140,8 @@ def check_bundle(root: Path, bundle: Path) -> None:
         raise ValueError("Runtime bundle must not contain source archives")
     if (bundle / "SOURCE.md").read_text(encoding="utf-8") != source_notice(root):
         raise ValueError("Runtime source download notice does not match this build")
-    sources = source_directory(bundle)
-    if (sources / "SOURCE.md").read_bytes() != (bundle / "SOURCE.md").read_bytes():
-        raise ValueError("Source archive download notice does not match runtime")
-    if (sources / "LICENSE").read_bytes() != (root / "LICENSE").read_bytes():
-        raise ValueError("Source archive license does not match project")
-    if (bundle / "licenses/source-manifest.json").read_bytes() != (sources / "manifest.json").read_bytes():
-        raise ValueError("Runtime source manifest does not match corresponding source")
-    manifest = json.loads((sources / "manifest.json").read_text(encoding="utf-8"))
-    packages = locked_dependencies(root)
-    if set(manifest["dependencies"]) != set(packages):
-        raise ValueError("Release source dependency list does not match uv.lock")
-    supplements = json.loads((legal / "source-origins.json").read_text(encoding="utf-8"))
-    if manifest["supplements"] != supplements:
-        raise ValueError("Release resource source metadata does not match pinned origins")
-    for name, record in supplements.items():
-        if record["version"] != packages[name]["version"]:
-            raise ValueError(f"Upstream resource source version does not match uv.lock: {name}")
-    for name, package in packages.items():
-        record = manifest["dependencies"][name]
-        if (
-            record["version"] != package["version"]
-            or record["url"] != package["sdist"]["url"]
-            or f"sha256:{record['sha256']}" != package["sdist"]["hash"]
-        ):
-            raise ValueError(f"Release source metadata does not match uv.lock: {name}")
-    if manifest["project"]["commit"] != git(root, "rev-parse", "HEAD"):
-        raise ValueError("Release source commit does not match the checkout")
-    for record in [manifest["project"], *manifest["dependencies"].values(), *supplements.values()]:
-        if Path(record["archive"]).name != record["archive"]:
-            raise ValueError("Source archive must be a plain filename")
-        verify_hash(sources / record["archive"], record["sha256"])
-    verify_fluent_resource_sources(
-        sources / manifest["dependencies"]["pyqt6-fluent-widgets"]["archive"],
-        sources / supplements["pyqt6-fluent-widgets"]["archive"],
-    )
-    with zipfile.ZipFile(sources / manifest["project"]["archive"]) as snapshot:
-        for filename in ("LICENSE", "uv.lock", "build.bat", "scripts/prepare_release_licenses.py"):
-            if snapshot.read(filename).replace(b"\r\n", b"\n") != (root / filename).read_bytes().replace(
-                b"\r\n", b"\n"
-            ):
-                raise ValueError(f"Release source snapshot mismatch: {filename}")
+    if json.loads((bundle / "licenses/source-manifest.json").read_bytes()) != source_manifest(root):
+        raise ValueError("Runtime source manifest does not match pinned source locations")
 
 
 def main() -> None:

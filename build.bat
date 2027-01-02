@@ -59,7 +59,7 @@ if not defined CI (
 )
 
 echo Build complete: %cd%\dist\nightreign-overlay-helper
-echo Distribute the Windows ZIP and keep the matching sources ZIP available.
+echo Distribute the Windows ZIP with its license notices and source links.
 popd
 if not defined CI pause
 exit /b 0

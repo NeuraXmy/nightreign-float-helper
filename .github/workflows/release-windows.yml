@@ -19,7 +19,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     outputs:
-      artifact-ids: ${{ steps.upload-runtime.outputs.artifact-id }},${{ steps.upload-sources.outputs.artifact-id }}
+      artifact-ids: ${{ steps.upload-runtime.outputs.artifact-id }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     env:
       CI: '1'
@@ -94,10 +94,10 @@ jobs:
         shell: cmd
         run: call build.bat
 
-      - name: Verify release licenses and corresponding source
+      - name: Verify release licenses and source links
         run: uv run --no-sync python scripts/prepare_release_licenses.py --check
 
-      - name: Create runtime and source ZIPs
+      - name: Create runtime ZIP
         id: package
         run: uv run --no-sync python -m scripts.package_release
 
@@ -110,27 +110,18 @@ jobs:
           archive: false
           retention-days: 30
 
-      - name: Upload corresponding source ZIP
-        id: upload-sources
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ steps.package.outputs.sources-path }}
-          if-no-files-found: error
-          archive: false
-          retention-days: 30
-
   publish-release:
     name: Publish GitHub Release
     needs: build-windows
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
       - name: Check out release validation and notes
         uses: actions/checkout@v4
 
-      - name: Download verified runtime and source ZIPs
+      - name: Download verified runtime ZIP
         uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.build-windows.outputs.artifact-ids }}
@@ -141,7 +132,13 @@ jobs:
       - name: Verify release attachments
         run: python scripts/validate_release_assets.py release "${{ github.ref_name }}"
 
-      - name: Publish release with runtime and source ZIPs
+      - name: Build direct upgrade ZIPs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python scripts/build_update_assets.py release "$RELEASE_TAG" updates --repo "$GITHUB_REPOSITORY"
+
+      - name: Publish release with runtime ZIP
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -149,6 +146,7 @@ jobs:
           PRERELEASE: ${{ needs.build-windows.outputs.prerelease }}
         shell: bash
         run: |
+          shopt -s nullglob
           args=(--verify-tag --title "$RELEASE_TAG")
           if [[ "$PRERELEASE" == 'true' ]]; then
             args+=(--prerelease --latest=false)
@@ -159,14 +157,14 @@ jobs:
           if [[ ! -f "$notes" ]]; then
             printf '%s\n' \
               "Windows: nightreign-overlay-helper-${RELEASE_TAG}-windows-x64.zip" \
-              "Corresponding source / 对应源码: ${RELEASE_TAG}-sources.zip (same release, free download)." \
+              "Source / 源码: https://github.com/${GH_REPO}/tree/${RELEASE_TAG}" \
               > release-notes.md
             notes=release-notes.md
             args+=(--generate-notes)
           fi
           gh release create "$RELEASE_TAG" \
             "release/nightreign-overlay-helper-${RELEASE_TAG}-windows-x64.zip" \
-            "release/${RELEASE_TAG}-sources.zip" \
+            updates/*.zip \
             --notes-file "$notes" "${args[@]}"
 
   sync-cnb:

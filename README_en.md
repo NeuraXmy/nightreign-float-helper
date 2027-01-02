@@ -34,7 +34,7 @@ The current version is developed on [`main`](https://github.com/NeuraXmy/nightre
 
 Move the overlays while the main window is open. Display mode, opacity, and other options are available in General Settings.
 
-Update checks: The About page provides release notes, an immediate update check, and automatic checks at startup. When a new version is available, you can download the complete ZIP. After extracting the new version and exiting the old app, you can delete the old app folder. Settings stored in your user directory will be preserved.
+Update checks: The About page provides release notes, an immediate update check, and automatic checks at startup. Windows releases with a runtime inventory prefer incremental updates and fall back to the full ZIP. The app compares download speeds on GitHub and CNB, backs up managed files and restarts after installation. You can also download the full ZIP without installing it.
 
 ### Recognition and Issue Reports
 
@@ -117,4 +117,4 @@ Licensed under [AGPL-3.0-only](LICENSE). Use, modification, and redistribution, 
 
 Third-party components retain their own licenses: MIT for SteamP2PInfo, and GPLv3 for PyQt6-Fluent-Widgets and PyQt6. See the [third-party notices](src/nightreign_overlay/resources/licenses/THIRD-PARTY-NOTICES.md) and [corresponding source and build instructions](src/nightreign_overlay/resources/licenses/SOURCE.md) for full texts and details.
 
-Windows runtime ZIPs include `licenses/`, `third-party/`, and `SOURCE.md`. Corresponding source is available separately as `<version>-sources.zip` in the same Release. Preserve the complete runtime folder and provide access to the matching source when redistributing. License texts are also available offline under **About → Licenses and source**.
+Windows runtime ZIPs include `licenses/`, `third-party/`, and `SOURCE.md`. See `licenses/source-manifest.json` for commit and dependency source links. Preserve the complete runtime folder and provide access to the matching source when redistributing. License texts are also available offline under **About → Licenses and source**.

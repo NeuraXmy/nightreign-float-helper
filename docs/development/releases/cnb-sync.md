@@ -1,6 +1,6 @@
 # CNB 更新源与云原生同步
 
-CNB 镜像地址为 <https://cnb.cool/NeuraXmy/nightreign-overlay-helper>。GitHub 继续测试、构建 Windows 程序并发布 Release；CNB 云原生构建拉取同一个程序 ZIP，验证 GitHub 提供的文件大小和 SHA-256，再上传至 CNB Release。Linux 构建容器只负责同步，不重新打包 Windows 程序。CNB 直接保存完整 ZIP，无需 Gitee 的分卷方案；程序源码继续从 GitHub 同版本 Release 获取。
+CNB 镜像地址为 <https://cnb.cool/NeuraXmy/nightreign-overlay-helper>。GitHub 继续测试、构建 Windows 程序并发布 Release；CNB 云原生构建拉取完整程序及该版本的增量 ZIP，验证 GitHub 提供的文件大小和 SHA-256，再上传至 CNB Release。Linux 构建容器只负责同步，不重新打包 Windows 程序。CNB 直接保存完整 ZIP，无需 Gitee 的分卷方案；程序源码继续从 GitHub 同版本标签获取。
 
 ## 配置和自动触发
 
@@ -11,7 +11,7 @@ tag 自动发布仍仅同步正式版。Actions 不可用时，见 [手动发布
 2. GitHub Actions Secret `CNB_TOKEN` 保存 CNB 访问令牌，需要 `repo-release:rw`、`repo-code:r`、`repo-cnb-trigger:rw`；查看历史使用 `repo-cnb-history:r`。访问令牌只用于服务端触发和管理，不写入客户端。构建中的发布由 CNB 自动注入的 `CNB_TOKEN` 完成。
 3. [`release-windows.yml`](../../../.github/workflows/release-windows.yml) 正式版 GitHub Release 发布成功后调用 [`sync-cnb.yml`](../../../.github/workflows/sync-cnb.yml)，与 Gitee 同步任务独立。预发布版本不触发此镜像。
 4. [`trigger_cnb_sync.py`](../../../scripts/trigger_cnb_sync.py) 获取 GitHub Release 元数据，将当前检出的同步脚本作为 `config` 传给 CNB 的 `api_trigger` 构建。GitHub 仅传输配置和元数据，不上传程序大文件。任务等待 CNB 结束，失败会令 GitHub 同步任务失败并给出 CNB 构建链接。
-5. CNB 使用 Python 3.13 容器运行 [`sync_cnb_release.py`](../../../scripts/sync_cnb_release.py)。从 GitHub 下载程序包后，先验证大小和 SHA-256，再创建／更新 Release，获取预签名地址、上传并确认附件，最后重新读取元数据验证大小和哈希。相同附件已完整发布时跳过上传。下载／上传记录耗时、HTTP 状态、字节数和平均速度，不输出令牌和签名 URL。
+5. CNB 使用 Python 3.13 容器运行 [`sync_cnb_release.py`](../../../scripts/sync_cnb_release.py)。从 GitHub 下载完整包与匹配目标版本的所有增量包后，先逐个验证大小和 SHA-256，再创建／更新 Release，获取预签名地址、上传并确认附件，最后重新读取元数据验证大小和哈希。相同附件已完整发布时跳过上传。下载／上传记录耗时、HTTP 状态、字节数和平均速度，不输出令牌和签名 URL。
 
 若 GitHub 已发布但 CNB 同步失败，在 **Actions → Sync Release through CNB Cloud Build → Run workflow** 输入原正式版 tag 重试，无需重建。同步整体等待 20 分钟，单次文件传输最多 15 分钟。等待超时后先检查 CNB 构建是否仍在运行，避免并发重复发布。
 

@@ -12,11 +12,11 @@
 
 | 站点 | 附件 | 正文与渠道 |
 | --- | --- | --- |
-| GitHub | 完整 Windows ZIP、对应源码 ZIP | 使用 `docs/development/releases/<tag>.md`；开发版标记 Pre-release 且不设 Latest |
+| GitHub | 完整 Windows ZIP、可用增量 ZIP | 使用 `docs/development/releases/<tag>.md`；开发版标记 Pre-release 且不设 Latest |
 | Gitee | 程序不超过 50 MiB 时上传原 ZIP，否则上传原始字节分卷及清单 | 上游正文加 `mirror_notes()` 生成的下载说明和源码链接；保留上游预发布标记 |
-| CNB | 完整 Windows ZIP | 保留上游标题、正文和预发布标记；预发布 `make_latest=false`，正式版 `legacy` |
+| CNB | 完整 Windows ZIP、可用增量 ZIP | 保留上游标题、正文和预发布标记；预发布 `make_latest=false`，正式版 `legacy` |
 
-Gitee/CNB 不上传源码 ZIP，不推送项目源码或 GitHub 提交历史。对应源码保留在 GitHub 同版本 Release。
+Gitee/CNB 不上传源码 ZIP，不推送项目源码或 GitHub 提交历史。对应源码由 GitHub 提交链接提供。
 开发版标签必须保留 `dev`／`alpha`／`beta`／`rc` 等后缀，不能为镜像改成正式版本号。
 当前客户端只接收 `v?数字.数字.数字` 的正式标签，并过滤预发布标记，因此开发版镜像不会触发正式版更新提示。
 
@@ -73,9 +73,9 @@ git diff --check
 确定走本地发布时，先只在本地创建 annotated tag，执行第 2 节验证产物，待上传前再推送分支和 tag。
 不要因 Actions 额度超限就假定推送 tag 不会触发任务。
 
-## 2. 获取可追溯的两个 ZIP
+## 2. 准备完整程序与增量包
 
-若同一提交的 CI 产物已通过全部门禁，下载原始程序 ZIP 和源码 ZIP 直接复用，避免重新构建。
+若同一提交的 CI 产物已通过全部门禁，下载原始程序 ZIP 直接复用，避免重新构建。
 若 Actions 因计费或额度等原因不可用，或者本次明确要求手动构建，在 Windows x64 本地执行与 workflow 相同的门禁和构建。
 区分未启动、失败、取消及各自原因；计费失败或手动取消不等于代码测试失败，也不能替代本地门禁。
 所需工具见 [Windows 文件夹构建](README.md#windows-文件夹构建)。
@@ -98,26 +98,28 @@ uv run --no-sync python -m scripts.package_release
 
 每一步检查退出码；失败后不继续打包或上传。构建已包括真实后台辅助程序启动检查与原生截图测试程序构建。
 `CI=1` 只跳过交互暂停和重复打包，不代替本地回归检查。
-`GITHUB_REF_TYPE/NAME` 必须在构建前设置，确保 `SOURCE.md` 指向本次 tag 的源码附件。
+`GITHUB_REF_TYPE/NAME` 必须在构建前设置，确保程序清单记录本次 tag。
 
-将本次构建的两个 ZIP 放入全新的暂存目录。目录里只能有这两个文件；后续上传和重试均使用这份原始字节。
+将本次构建的完整程序 ZIP 放入全新的暂存目录。增量包使用单独目录；后续上传和重试均使用这份原始字节。
 
 ```powershell
 $tag = $env:RELEASE_TAG
 $assets = ".tmp/$tag-assets"
 $runtime = "nightreign-overlay-helper-$tag-windows-x64.zip"
-$sources = "$tag-sources.zip"
+$patches = ".tmp/$tag-patches"
 if (Test-Path -LiteralPath $assets) { throw 'Use an empty staging directory' }
 New-Item -ItemType Directory -Path $assets | Out-Null
-Copy-Item -LiteralPath "dist/$runtime", "dist/$sources" -Destination $assets -ErrorAction Stop
+Copy-Item -LiteralPath "dist/$runtime" -Destination $assets -ErrorAction Stop
 uv run --no-sync python scripts/validate_release_assets.py $assets $tag
 if ($LASTEXITCODE -ne 0) { throw 'Release asset validation failed' }
-Get-Item -LiteralPath "$assets/$runtime", "$assets/$sources" | Select-Object Name, Length
-Get-FileHash -Algorithm SHA256 -LiteralPath "$assets/$runtime", "$assets/$sources"
+uv run --no-sync python scripts/build_update_assets.py $assets $tag $patches --repo $env:GITHUB_REPOSITORY
+if ($LASTEXITCODE -ne 0) { throw 'Patch build failed' }
+$files = @("$assets/$runtime") + @(Get-ChildItem -LiteralPath $patches -File -Filter 'patch-*.zip' | Select-Object -ExpandProperty FullName)
+Get-FileHash -Algorithm SHA256 -LiteralPath $files
 ```
 
-另核对源码清单 `project.commit` 等于 tag 提交、程序与源码 ZIP 的 `SOURCE.md` 均指向本次源码附件、当前
-[`REQUIRED_RUNTIME_FILES`](../../../scripts/package_release.py) 全部存在，并记录两个 ZIP 的大小与 SHA-256。
+另核对源码清单 `project.commit` 等于 tag 提交、程序的 `SOURCE.md` 指向构建提交、当前
+[`REQUIRED_RUNTIME_FILES`](../../../scripts/package_release.py) 全部存在，并记录每个 ZIP 的大小与 SHA-256。
 必须使用本次构建结果，不能拿旧二进制改名配新源码。真实主程序启动、UAC、截图和 Steam 行为的
 人工验收范围按 [发布指南](README.md) 记录；自动测试不代表这些实机检查已完成。
 
@@ -132,10 +134,10 @@ Get-FileHash -Algorithm SHA256 -LiteralPath "$assets/$runtime", "$assets/$source
 3. 再查同 tag 的 Release（含 draft）。若已有公开 Release，核对正文、渠道、附件名、大小和 SHA-256；
    全部一致可直接进入镜像步骤。不同则停止并查明原因，不覆盖公开附件。未完成的 draft 可以校验后续传。
 
-有 `gh` 时，先在远端 tag 上创建草稿并上传两个原始 ZIP。以下以开发版为例：
+有 `gh` 时，先在远端 tag 上创建草稿并上传完整程序及可用的增量 ZIP。以下以开发版为例：
 
 ```powershell
-gh release create $tag "$assets/$runtime" "$assets/$sources" --verify-tag --title $tag `
+gh release create $tag @files --verify-tag --title $tag `
   --notes-file "docs/development/releases/$tag.md" --draft --prerelease --latest=false
 ```
 
@@ -153,9 +155,9 @@ gh release create $tag "$assets/$runtime" "$assets/$sources" --verify-tag --titl
    日志只记录文件名、进度、HTTP 状态、大小和哈希；不能打印授权头。
 4. 对每个附件核对 API 返回的 `size` 和 `digest=sha256:...`。重试时仅跳过名称、大小、哈希均相同的
    draft 附件；同名但内容不同先停止排查。
-5. 两个附件均通过后 PATCH Release：`draft=false`；开发版 `prerelease=true, make_latest="false"`，
+5. 全部附件均通过后 PATCH Release：`draft=false`；开发版 `prerelease=true, make_latest="false"`，
    正式版 `prerelease=false, make_latest="true"`。
-6. 重新 GET 核对 tag、标题、正文、渠道和恰好两个附件（名称、大小、SHA-256）。正式版核对 `releases/latest`
+6. 重新 GET 核对 tag、标题、正文、渠道和预期的附件集合（名称、大小、SHA-256）。正式版核对 `releases/latest`
    指向本次版本；开发版对照发布前所记录的 Latest，确认仍为此前正式版。不要上传套有额外目录层的 artifact ZIP。
 
 没有独立说明文件时，自动流程会生成提交说明并追加程序／源码下载提示；手动发布应先准备等价说明文件。
@@ -201,7 +203,7 @@ uv run --no-sync python -m scripts.trigger_cnb_sync
 脚本支持正式版及开发版，并拒绝 draft、tag 不匹配和未标记为 prerelease 的开发标签。
 远端同名附件只有大小及哈希同时相同才跳过。触发前若已发现同 tag 的公开镜像有不同附件或额外文件，
 先排查，不把同步脚本当作覆盖已发布附件的命令。等待构建成功后，重新读取 CNB Release：
-须恰好有一个完整程序 ZIP，`size`、`hash_value` 与 GitHub 一致，标题和正文保持上游原文。
+须包含完整程序 ZIP 和同版本的全部增量包，各附件的`size`、`hash_value` 与 GitHub 一致，标题和正文保持上游原文。
 开发版还需确认 CNB 公开页标记为预发布且不是 Latest，并匿名下载程序 ZIP 核对大小和 SHA-256。
 
 ## 6. 完成与重试

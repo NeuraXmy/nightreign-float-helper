@@ -2,16 +2,11 @@
 
 ## 中文
 
-对应源码作为独立的 `<版本>-sources.zip` 附件免费提供，位于程序 ZIP 所在的同一个 GitHub Release：
-https://github.com/NeuraXmy/nightreign-overlay-helper/releases
-
-请下载与程序版本相同的源码附件。程序目录的 `licenses/source-manifest.json` 记录项目提交、
-依赖版本及源码归档 SHA-256，可与源码附件内的 `manifest.json` 核对。
-本地构建会在 `dist/` 中并列生成程序 ZIP 和源码 ZIP；源码不会放进程序目录。
-转发程序时请保留许可证、版权声明、本说明，并同时提供对应源码的明确下载入口。
-
-源码附件包含项目的精确 Git 源码快照、PyQt6、PyQt6-Fluent-Widgets、pykakasi 和 pypinyin 的匹配 sdist、
-Fluent Widgets 固定提交的可编辑 Qt 资源，以及清单。项目未修改上述依赖。
+项目源码可从 https://github.com/NeuraXmy/nightreign-overlay-helper 获取。程序目录的
+`SOURCE.md` 和 `licenses/source-manifest.json` 提供本次构建的 Git 提交链接。
+清单还列出 PyQt6、PyQt6-Fluent-Widgets、pykakasi 和 pypinyin 对应的源码下载地址、版本、
+SHA-256 及 Fluent Widgets 可编辑 Qt 资源的固定上游提交。转发程序时请保留许可证、
+版权声明、本说明和对应源码获取入口。
 
 构建主程序：解压项目源码，在 Windows x64 安装 Git、uv 和 .NET 8 SDK，
 从干净 Git 工作区运行 `build.bat`。源码 ZIP 不含 `.git`，可先运行 `git init`、
@@ -26,20 +21,11 @@ Fluent Widgets 1.11.3 使用 setuptools，可通过 `python -m pip wheel --no-de
 
 ## English
 
-Corresponding source is available free of charge as a separate `<version>-sources.zip`
-attachment in the same GitHub Release as the Windows runtime ZIP:
-https://github.com/NeuraXmy/nightreign-overlay-helper/releases
-
-Download the source attachment matching your application version. Compare its `manifest.json`
-with `licenses/source-manifest.json` in the runtime folder for the exact application commit,
-dependency versions and source archive SHA-256 hashes. Local builds create both ZIPs beside
-each other in `dist/`; source archives are not stored in the runtime folder.
-When redistributing, preserve licenses, copyright notices and this document, and provide
-clear access to the matching corresponding source.
-
-The source attachment contains the exact application Git snapshot, matching PyQt6,
-PyQt6-Fluent-Widgets, pykakasi and pypinyin sdists, a pinned Fluent Widgets repository archive with editable Qt
-resources, and the manifest. These dependencies are used without local modifications.
+Project source is available at https://github.com/NeuraXmy/nightreign-overlay-helper.
+The runtime folder contains the exact commit link in `SOURCE.md` and `licenses/source-manifest.json`.
+The manifest lists pinned source URLs, versions and SHA-256 hashes for PyQt6, PyQt6-Fluent-Widgets,
+pykakasi and pypinyin, including the Fluent Widgets repository with editable Qt resources.
+Keep license texts, copyright notices and access to the corresponding source when redistributing.
 
 To build the application, install Git, uv and .NET 8 SDK on Windows x64 and run `build.bat`
 from a clean Git worktree. The source snapshot has no `.git`; initialize and commit a local

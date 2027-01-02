@@ -76,8 +76,8 @@ def mirror_notes(github: dict, github_repo: str, tag: str, split: bool) -> str:
             "`.manifest.json` 包含各分卷及完整 ZIP 的 SHA-256 校验值。\n\n"
         )
     body += (
-        "本镜像仅上传程序；对应源码请从上游同版本 Release 的源码附件获取：\n\n"
-        f"[{tag}-sources.zip](https://github.com/{github_repo}/releases/download/{tag}/{tag}-sources.zip)\n"
+        "本镜像仅上传程序；对应源码请从上游同版本标签获取：\n\n"
+        f"[{tag}](https://github.com/{github_repo}/tree/{tag})\n"
     )
     return body
 

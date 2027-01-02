@@ -153,3 +153,25 @@ def test_trigger_supplies_current_script_and_waits_for_completion(monkeypatch, t
 def test_invalid_or_unpublished_release_is_rejected(tag, metadata):
     with pytest.raises(ValueError):
         sync.validate_release(metadata, tag)
+
+
+def test_cnb_mirrors_full_and_matching_patches_only(monkeypatch):
+    tag = "v1.2.3"
+    names = [
+        "nightreign-overlay-helper-v1.2.3-windows-x64.zip",
+        "patch-v1.2.2-to-v1.2.3.zip",
+        "v1.2.3-sources.zip",
+        "update-manifest.json",
+        "patch-v1.2.1-to-v1.2.2.zip",
+    ]
+    monkeypatch.setenv("RELEASE_TAG", tag)
+    monkeypatch.setenv("CNB_TOKEN", "test")
+    monkeypatch.setenv(
+        "UPSTREAM_RELEASE_JSON", json.dumps(dict(tag_name=tag, assets=[dict(name=n) for n in names]))
+    )
+    monkeypatch.setattr(sync, "api", lambda *args: {"id": 1})
+    monkeypatch.setattr(sync, "_download", lambda asset, *_: (asset["name"], "hash"))
+    published = []
+    monkeypatch.setattr(sync, "_publish", lambda filename, *_: published.append(filename))
+    sync.sync()
+    assert published == names[:2]

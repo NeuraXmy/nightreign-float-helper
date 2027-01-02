@@ -1,4 +1,4 @@
-"""Publishing must attach the original program ZIP and its matching source ZIP."""
+"""Publishing must attach the original program ZIP with its inventory."""
 
 import hashlib
 import json
@@ -10,47 +10,37 @@ from scripts.validate_release_assets import validate_assets
 
 @pytest.fixture
 def assets(tmp_path):
-    snapshot = b"matching project source ZIP"
-    manifest = json.dumps(
-        {"project": {"archive": "project.zip", "sha256": hashlib.sha256(snapshot).hexdigest()}}
-    ).encode()
     runtime = tmp_path / "nightreign-overlay-helper-v1.0.1-windows-x64.zip"
-    sources = tmp_path / "v1.0.1-sources.zip"
     with zipfile.ZipFile(runtime, "w") as archive:
-        for name in ("nightreign-overlay-helper.exe", "bin/NightreignP2PHelper.exe", "LICENSE"):
+        files = {}
+        for name in (
+            "nightreign-overlay-helper.exe",
+            "bin/NightreignP2PHelper.exe",
+            "LICENSE",
+            "SOURCE.md",
+            "licenses/source-manifest.json",
+        ):
             archive.writestr("nightreign-overlay-helper/" + name, b"runtime file")
-        archive.writestr("nightreign-overlay-helper/licenses/source-manifest.json", manifest)
-    with zipfile.ZipFile(sources, "w") as archive:
-        archive.writestr("manifest.json", manifest)
-        archive.writestr("project.zip", snapshot)
-    return tmp_path, runtime, sources
+            files[name] = hashlib.sha256(b"runtime file").hexdigest()
+        archive.writestr(
+            "nightreign-overlay-helper/runtime-files.json", json.dumps(dict(tag="v1.0.1", files=files))
+        )
+    return tmp_path, runtime
 
 
-def test_original_matching_archives_are_publishable(assets):
-    directory, _, _ = assets
+def test_original_runtime_is_publishable(assets):
+    directory, _ = assets
     validate_assets(directory, "v1.0.1")
 
 
-def test_auto_extracted_artifacts_cannot_be_published(assets):
-    directory, runtime, sources = assets
-    for path in (runtime, sources):
-        with zipfile.ZipFile(path) as archive:
-            archive.extractall(directory)
-        path.unlink()
+@pytest.mark.parametrize("issue", ["extracted", "missing", "source"])
+def test_only_original_runtime_can_enter_patch_generation(assets, issue):
+    directory, runtime = assets
+    if issue == "source":
+        (directory / "v1.0.1-sources.zip").touch()
+    elif issue == "extracted":
+        (directory / "nightreign-overlay-helper").mkdir()
+    else:
+        runtime.unlink()
     with pytest.raises(ValueError, match="Expected release ZIPs"):
-        validate_assets(directory, "v1.0.1")
-
-
-def test_missing_program_cannot_be_published(assets):
-    directory, runtime, _ = assets
-    runtime.unlink()
-    with pytest.raises(ValueError, match="Expected release ZIPs"):
-        validate_assets(directory, "v1.0.1")
-
-
-def test_mismatched_source_cannot_be_published(assets):
-    directory, _, sources = assets
-    with zipfile.ZipFile(sources, "w") as archive:
-        archive.writestr("manifest.json", b'{"project": {}}')
-    with pytest.raises(ValueError, match="manifests do not match"):
         validate_assets(directory, "v1.0.1")
