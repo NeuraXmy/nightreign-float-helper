@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from contextlib import suppress
 from dataclasses import dataclass
@@ -14,7 +15,7 @@ from pathlib import Path
 
 from nightreign_overlay.core.paths import DATA_DIR_ENV, user_data_dir
 from nightreign_overlay.core.update_download import canonical
-from nightreign_overlay.core.update_files import EXE, MANIFEST, backup
+from nightreign_overlay.core.update_files import EXE, MANIFEST, backup, discard_backup
 from nightreign_overlay.core.updates import DownloadCancellation, Release, is_newer
 from nightreign_overlay.meta import APP_ID, APP_VERSION
 
@@ -53,6 +54,13 @@ class PendingInstall:
     def cancel(self) -> None:
         with suppress(OSError):
             (self.work / "cancel").touch(exist_ok=False)
+            threading.Thread(target=self._discard_cancelled, daemon=True).start()
+
+    def _discard_cancelled(self) -> None:
+        with suppress(OSError, subprocess.TimeoutExpired):
+            self.process.wait(timeout=300)
+            if not (self.work / "commit").exists():
+                discard_backup(self.work)
 
 
 def prepare(
@@ -68,8 +76,14 @@ def prepare(
         raise ValueError("Unexpected backup directory")
     work = Path(tempfile.mkdtemp(prefix=f"{APP_ID}-backup-{APP_VERSION}-", dir=backups))
     previous = work / "previous"
-    backup(root, previous, cancellation.check)
-    cancellation.check()
+    try:
+        backup(root, previous, cancellation.check)
+        cancellation.check()
+    except Exception:
+        discard_backup(work)
+        with suppress(OSError):
+            work.rmdir()
+        raise
     job = dict(
         root=str(root),
         pid=os.getpid(),
@@ -81,16 +95,20 @@ def prepare(
         args=[a for a in sys.argv[1:] if a in {"--game-launched", "--minimized", "--debug"}],
         failure=failure_message,
     )
-    process = subprocess.Popen(
-        [str(previous / EXE), "--install-update"],
-        cwd=previous,
-        env={
-            **os.environ,
-            DATA_DIR_ENV: str(data),
-            JOB_ENV: json.dumps(job),
-            "PYINSTALLER_RESET_ENVIRONMENT": "1",
-        },
-    )
+    try:
+        process = subprocess.Popen(
+            [str(previous / EXE), "--install-update"],
+            cwd=previous,
+            env={
+                **os.environ,
+                DATA_DIR_ENV: str(data),
+                JOB_ENV: json.dumps(job),
+                "PYINSTALLER_RESET_ENVIRONMENT": "1",
+            },
+        )
+    except OSError:
+        discard_backup(work)
+        raise
     pending = PendingInstall(work, archive, process)
     try:
         deadline = time.monotonic() + 300

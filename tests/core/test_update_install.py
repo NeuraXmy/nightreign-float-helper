@@ -279,3 +279,67 @@ def test_installer_waits_for_commit_and_checks_startup_event(tmp_path, monkeypat
     (tmp_path / "cancel").touch()
     assert not updater._wait_commit(tmp_path, 0)
     assert (tmp_path / "ready").exists()
+
+
+def saved_backup(r, suffix, signals=("ready", "commit", "complete")):
+    work = r.data / "backups" / f"{APP_ID}-backup-1.0.1-{suffix}"
+    work.mkdir(parents=True)
+    files.backup(r.root, work / "previous", lambda: None)
+    for name in signals:
+        (work / name).touch()
+    return work
+
+
+def test_only_prior_completed_and_abandoned_backups_are_pruned(runtime):
+    r = runtime
+    current = saved_backup(r, "current1")
+    earlier = saved_backup(r, "earlier1")
+    restored = saved_backup(r, "restored", ("ready", "commit", "restored"))
+    cancelled = saved_backup(r, "canceled", ("cancel",))
+    failed = saved_backup(r, "failed01", ("ready", "commit", "error.txt"))
+    pending = saved_backup(r, "pending1", ("ready",))
+    unrelated = saved_backup(r, "personal").rename(current.parent / "my-copy")
+    files.prune_backups(current, r.root)
+    assert not any(path.exists() for path in (earlier, restored, cancelled))
+    for work in (current, failed, pending, unrelated):
+        files.verify(work / "previous", r.old)
+
+
+def test_failed_or_damaged_new_backup_keeps_last_good_copy(runtime):
+    r = runtime
+    earlier = saved_backup(r, "earlier1")
+    current = saved_backup(r, "current1", ("ready", "commit"))
+    files.prune_backups(current, r.root)
+    files.verify(earlier / "previous", r.old)
+    (current / "complete").touch()
+    (current / "previous" / files.EXE).write_bytes(b"damaged")
+    with pytest.raises(ValueError):
+        files.prune_backups(current, r.root)
+    files.verify(earlier / "previous", r.old)
+
+
+def test_pruning_preserves_personal_files_active_install_and_unknown_manifests(runtime):
+    r = runtime
+    current = saved_backup(r, "current1")
+    active = saved_backup(r, "active01") / "previous"
+    broken = saved_backup(r, "broken01") / "previous"
+    (broken / files.MANIFEST).write_bytes(b"invalid")
+    old = saved_backup(r, "earlier1") / "previous"
+    for name in ("bin/personal.txt", "README.md"):
+        (old / name).write_bytes(b"user")
+    files.prune_backups(current, active)
+    files.verify(active, r.old)
+    assert (broken / files.EXE).exists()
+    assert not (old / files.EXE).exists()
+    for name in ("bin/personal.txt", "README.md"):
+        assert (old / name).read_bytes() == b"user"
+
+
+def test_cancel_cleanup_only_after_worker_exit_without_commit(runtime):
+    r = runtime
+    for signals in (("cancel",), ("cancel", "commit")):
+        work = saved_backup(r, f"cancel0{len(signals)}", signals)
+        pending = update_install.PendingInstall(work, r.archive, Mock())
+        pending._discard_cancelled()
+        pending.process.wait.assert_called_once()
+        assert work.exists() == ("commit" in signals)

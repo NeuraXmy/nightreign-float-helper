@@ -264,3 +264,51 @@ def discard_generated(directory: Path, files: dict[str, str]) -> None:
                 parent = parent.parent
     with suppress(OSError):
         directory.rmdir()
+
+
+def _marker(work: Path, name: str) -> bool:
+    path = checked_path(work, name)
+    return path.exists() and path.stat().st_size == 0
+
+
+def discard_backup(work: Path) -> None:
+    """Only remove unchanged runtime files and empty installer signals."""
+    previous = work / "previous"
+    with suppress(OSError, ValueError, KeyError, TypeError):
+        if work.resolve() != work:
+            return
+        owned = inventory(previous)
+        manifest = owned.pop(MANIFEST)
+        discard_generated(previous, owned)
+        # Keep the inventory for a later retry if a file is still locked or modified.
+        if any(checked_path(previous, name).exists() for name in owned):
+            return
+        discard_generated(previous, {MANIFEST: manifest})
+        if previous.exists():
+            return
+        for name in ("ready", "commit", "complete", "cancel", "patch-invalid", "restored"):
+            if _marker(work, name):
+                (work / name).unlink()
+        work.rmdir()
+
+
+def prune_backups(current: Path, root: Path) -> None:
+    """Run under the installer guard, after the new app acknowledges startup."""
+    if not _marker(current, "complete") or current.resolve() != current:
+        return
+    previous = current / "previous"
+    verify(previous, inventory(previous))
+    root = root.resolve()
+    for work in current.parent.iterdir():
+        if work == current or root.is_relative_to(work):
+            continue
+        if not re.fullmatch(rf"{re.escape(APP_ID)}-backup-[0-9][a-zA-Z0-9.+_-]*-[a-z0-9_]{{8}}", work.name):
+            continue
+        with suppress(OSError, ValueError):
+            if work.resolve() != work or not work.is_dir():
+                continue
+            if _marker(work, "commit"):
+                if _marker(work, "ready") and (_marker(work, "complete") or _marker(work, "restored")):
+                    discard_backup(work)
+            elif not (work / "commit").exists() and _marker(work, "cancel"):
+                discard_backup(work)

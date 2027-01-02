@@ -23,6 +23,7 @@ from nightreign_overlay.core.update_files import (
     extract,
     inventory,
     preflight,
+    prune_backups,
     replace_runtime,
     verify,
 )
@@ -172,8 +173,12 @@ def install() -> int:
             return 0
         stopped = True
         replace_runtime(root, scratch, old, new, lambda: _restart(root, job["args"], job["tag"]))
-        with suppress(OSError):
+        # Cleanup is best effort. Never undo a successful restart because pruning failed.
+        try:
             (work / "complete").touch(exist_ok=False)
+            prune_backups(work, root)
+        except Exception as exc:
+            _record(work, exc)
     except Exception as exc:
         failure = exc
         _record(work, exc)
@@ -182,6 +187,8 @@ def install() -> int:
                 if not isinstance(exc, RollbackError):
                     verify(root, old)
                     _restart(root, job["args"], APP_VERSION)
+                    with suppress(OSError):
+                        (work / "restored").touch(exist_ok=False)
             except Exception as recovery:
                 failure = RollbackError(f"{exc}; restart failed: {recovery}")
                 _record(work, failure)
