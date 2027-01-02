@@ -20,7 +20,7 @@
 | 前台窗口标题 | `GetForegroundWindow + GetWindowTextW` | 不支持，视为始终前台 |
 | 重申置顶 | `SetWindowPos(HWND_TOPMOST)` | 无操作 |
 | 非激活点击 | 依赖 Qt flags | Cocoa `NSWindowStyleMaskNonactivatingPanel` |
-| 跟随游戏启动和退出 | [登录计划任务](startup.md#跟随游戏启动和退出)，通过 comtypes 调用任务计划程序，使用 WTS 枚举会话进程 | 不显示、不应用 |
+| 跟随游戏启动和关闭 | [登录计划任务](startup.md#跟随游戏启动和关闭)，通过 comtypes 调用任务计划程序，使用 WTS 枚举会话进程 | 不显示、不应用 |
 | CPU 核心分配 | 进程默认 CPU Sets（按需开启） | 不显示、不应用 |
 | 管理员权限 | `IsUserAnAdmin` | 不适用 |
 | 屏幕录制权限 | 无限制 | `CGPreflightScreenCaptureAccess` / `CGRequestScreenCaptureAccess` |

@@ -145,10 +145,10 @@ class SettingsPage(ScrollPage):
             item,
             FluentIcon.SYNC,
             tr("settings.follow_game.title"),
-            tr("settings.follow_game.content" if task else "settings.follow_game.failed"),
         )
         section.addCards(card)
         if task is None:
+            card.setToolTip(tr("settings.follow_game.failed"))
             card.setEnabled(False)
             return
 

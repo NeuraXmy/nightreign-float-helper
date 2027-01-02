@@ -99,8 +99,7 @@ settings:
   theme_color:
     title: 主题色
   follow_game:
-    title: 跟随游戏启动和退出
-    content: 登录 Windows 时启动监听，手动启动的助手不会自动退出
+    title: 跟随游戏启动和关闭
     failed: 无法访问或更改监听计划任务，请检查任务计划程序和管理员权限
   overlay_mode:
     title: 悬浮窗显示方式

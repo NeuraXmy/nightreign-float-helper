@@ -136,6 +136,7 @@ def test_local_switch_placement_reset_and_failure(follow, store, qapp, monkeypat
         changes = []
         page.gameFollowChanged.connect(changes.append)
         card = next(c for c in page.findChildren(ConfigSwitchCard) if c.item.key == "follow_game")
+        assert not card.contentLabel.text()
         layout = card.parentWidget().cardLayout
         assert layout.itemAt(layout.indexOf(card) - 1).widget().item is config.theme_color
         assert not card.switchButton.isChecked()
