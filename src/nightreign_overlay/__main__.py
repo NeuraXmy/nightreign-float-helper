@@ -25,6 +25,8 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--minimized", action="store_true", help="start hidden in the system tray")
     parser.add_argument("--data-dir", help=f"directory for settings and logs (also via ${DATA_DIR_ENV})")
     parser.add_argument("--debug", action="store_true", help="force DEBUG logging")
+    parser.add_argument("--watch-game", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--game-launched", action="store_true", help=argparse.SUPPRESS)
     # Qt consumes its own options (e.g. -platform); ignore anything we do not know.
     args, _unknown = parser.parse_known_args(argv)
     return args
@@ -53,6 +55,10 @@ def main() -> int:
     args = parse_args(sys.argv[1:])
     if args.data_dir:
         os.environ[DATA_DIR_ENV] = os.path.abspath(args.data_dir)
+    if args.watch_game and sys.platform == "win32":
+        from nightreign_overlay.platforms.windows_game_follow import watch_game
+
+        return watch_game()
     directory = log_dir()
     setup_logging(directory, "DEBUG" if args.debug else "INFO")
     log.info("=== Launching %s %s (PID %d) ===", APP_NAME, APP_VERSION, os.getpid())

@@ -26,6 +26,7 @@ DEPENDENCIES = {
 LEGAL_FILES = (
     "AGPL-3.0.txt",
     *DEPENDENCIES.values(),
+    "comtypes-LICENSE.txt",
     "pykakasi-AUTHORS.txt",
     "MaaWin32Screencap-LICENSE.txt",
     "THIRD-PARTY-NOTICES.md",

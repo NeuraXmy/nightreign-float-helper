@@ -22,6 +22,7 @@ class PlatformBackend:
     supports_foreground_detection: bool = False
     #: Whether frameless, translucent, always-on-top overlays are expected to render correctly.
     supports_transparent_overlay: bool = False
+    supports_game_follow: bool = False
     #: Whether this platform offers the optional CPU scheduling setting.
     supports_cpu_scheduling: bool = False
     supports_nonactivating_mouse: bool = False

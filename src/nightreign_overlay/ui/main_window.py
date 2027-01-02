@@ -39,6 +39,7 @@ class MainWindow(FluentWindow):
         services: ServiceRegistry | None = None,
         *,
         cpu_scheduling: CpuSchedulingState | None = None,
+        supports_game_follow: bool = False,
     ) -> None:
         self._geometry_tracking = False
         self._pending_geometry_restore = False
@@ -60,7 +61,12 @@ class MainWindow(FluentWindow):
 
         self.faqPage = LazyPage("faqPage", lambda parent: FaqPage(parent, self._services), self)
         self.settingsPage = SettingsPage(
-            config, plugins, self, defer_content=True, cpu_scheduling=cpu_scheduling
+            config,
+            plugins,
+            self,
+            defer_content=True,
+            cpu_scheduling=cpu_scheduling,
+            supports_game_follow=supports_game_follow,
         )
         self.aboutPage = AboutPage(config, self, store=plugins.config_store)
         self.addSubInterface(self.faqPage, FluentIcon.HELP, tr("nav.faq"), NavigationItemPosition.BOTTOM)

@@ -90,6 +90,10 @@ settings:
     auto: System default
   theme_color:
     title: Accent color
+  follow_game:
+    title: Start and exit with the game
+    content: Monitor at Windows sign-in. Manual launches stay open.
+    failed: Cannot access the task. Check Task Scheduler and administrator permissions.
   overlay_mode:
     title: Overlay mode
     content: Switch to a standard window if the transparent overlay displays incorrectly

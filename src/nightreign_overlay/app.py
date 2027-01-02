@@ -72,6 +72,11 @@ class Application(QObject):
             set_log_level(self.config.log_level.value)
 
         self.backend = create_backend()
+        self._presence = None
+        if self.backend.supports_game_follow:
+            from nightreign_overlay.platforms.windows_game_follow import Presence
+
+            self._presence = Presence()
         efficiency_only = self.config.cpu_scheduling.value == "efficiency_cores"
         cpu_scheduling = (
             self.backend.configure_cpu_scheduling(efficiency_only)
@@ -115,6 +120,7 @@ class Application(QObject):
             self.game_monitor,
             self.services,
             cpu_scheduling=cpu_scheduling,
+            supports_game_follow=self.backend.supports_game_follow,
         )
         self.window.aboutPage.runtime_snapshot = self.diagnostic_snapshot
         self.notices = DiagnosticNotices(self.window)
@@ -191,6 +197,14 @@ class Application(QObject):
         self.window.quitRequested.connect(self.quit)
         self.window.hiddenToTray.connect(self._on_hidden_to_tray)
         self.window.settingsPage.restartRequested.connect(self.restart)
+        if self.backend.supports_game_follow and getattr(self._args, "game_launched", False):
+            from nightreign_overlay.platforms.windows_game_follow import POLL_SECONDS
+
+            self._follow_timer = QTimer(self)
+            self._follow_timer.setTimerType(Qt.TimerType.PreciseTimer)
+            self._follow_timer.timeout.connect(self._check_game_exit)
+            self._follow_timer.start(POLL_SECONDS * 1000)
+            self.window.settingsPage.gameFollowChanged.connect(self._set_game_follow)
         foreground = self.overlays.foreground
         self.window.presenceChanged.connect(lambda present: foreground.set_ui_active("main_window", present))
         self.window.presenceChanged.connect(self._schedule_capture_setup)
@@ -290,6 +304,27 @@ class Application(QObject):
         if not self._shut_down and (record := self.plugins.get(plugin_id)):
             event("plugin_state", plugin=plugin_id, state=record.state)
 
+    def _set_game_follow(self, enabled: bool) -> None:
+        if enabled:
+            self._follow_timer.start()
+        else:
+            self._follow_timer.stop()
+
+    def _check_game_exit(self) -> None:
+        from nightreign_overlay.platforms.windows_game_follow import COOLDOWN_SECONDS, LogonTask, game_running
+
+        if self._shut_down or time.monotonic() - self._started_at < COOLDOWN_SECONDS:
+            return
+        try:
+            if game_running():
+                return
+            if not LogonTask().enabled():
+                return
+        except Exception:
+            log.exception("Game exit check failed")
+            return
+        self.quit()
+
     def quit(self) -> None:
         self.window.prepare_quit()
         self._shutdown()
@@ -323,6 +358,8 @@ class Application(QObject):
         if self.tray is not None:
             self.tray.hide()
         self.store.flush()
+        if self._presence is not None:
+            self._presence.close()
         event("shutdown_complete")
         log.info("Shut down")
 

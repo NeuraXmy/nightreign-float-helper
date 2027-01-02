@@ -20,6 +20,7 @@ dependencies = [
     "pyyaml>=6",
     "pypinyin>=0.56,<1",
     "pykakasi>=2.3,<3",
+    "comtypes>=1.4 ; sys_platform == 'win32'",
 ]
 
 [project.scripts]

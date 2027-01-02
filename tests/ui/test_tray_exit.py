@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QSystemTrayIcon, QWidget
 from nightreign_overlay.app import Application
 from nightreign_overlay.ui.main_window import MainWindow
 from nightreign_overlay.ui.tray import TrayIcon
+from tests.support.qt import delete_qobjects
 
 
 class Window(QWidget):
@@ -50,8 +51,7 @@ def test_tray_toggle_and_exit_are_independent(qapp):
     tray.showRequested.connect(lambda: shown.append(True))
     tray._on_activated(QSystemTrayIcon.ActivationReason.Trigger)
     assert shown == [True]
-    tray.deleteLater()
-    window.deleteLater()
+    delete_qobjects(tray, window)
 
 
 @pytest.mark.parametrize("visible", [True, False])
@@ -71,7 +71,7 @@ def test_close_hides_without_exiting_regardless_of_visibility(qapp, visible):
     window.closeEvent(event)
     assert event.isAccepted() and exits == [] and hidden == [True]
     window.hide()
-    window.deleteLater()
+    delete_qobjects(window)
 
 
 def test_quit_prepares_window_before_shutdown(qapp):
@@ -93,5 +93,4 @@ def test_quit_prepares_window_before_shutdown(qapp):
     app.quit()
     assert calls == ["shutdown", "quit"]
     window.hide()
-    window.deleteLater()
-    app.deleteLater()
+    delete_qobjects(window, app)

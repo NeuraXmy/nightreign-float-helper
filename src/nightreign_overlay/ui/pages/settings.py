@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import QFileDialog, QWidget
 from qfluentwidgets import FluentIcon, InfoBar, InfoBarPosition, MessageBox, PushButton, PushSettingCard
 
 from nightreign_overlay.core.app_config import CPU_SCHEDULING_MODES, OVERLAY_MODES, THEMES, AppConfig
+from nightreign_overlay.core.config import BoolOption, ConfigGroup
 from nightreign_overlay.core.i18n import language_names, tr
 from nightreign_overlay.core.log import LOG_LEVELS, get_logger, set_log_level
 from nightreign_overlay.core.paths import log_dir, user_data_dir
@@ -30,9 +31,16 @@ from nightreign_overlay.ui.components import (
 log = get_logger(__name__)
 
 
+class LogonSettings(ConfigGroup):
+    """Local Windows task state, excluded from portable settings files."""
+
+    follow_game = BoolOption(False)
+
+
 class SettingsPage(ScrollPage):
     #: The user asked to restart the application (e.g. to apply a new language).
     restartRequested = pyqtSignal()
+    gameFollowChanged = pyqtSignal(bool)
 
     def __init__(
         self,
@@ -42,11 +50,14 @@ class SettingsPage(ScrollPage):
         *,
         defer_content: bool = False,
         cpu_scheduling: CpuSchedulingState | None = None,
+        supports_game_follow: bool = False,
     ) -> None:
         super().__init__("settingsPage", tr("settings.title"), parent)
         self._config = config
         self._store = plugins.config_store
         self._cpu_scheduling = cpu_scheduling
+        self._supports_game_follow = supports_game_follow
+        self._logon = None
         self._plugins: list[Plugin] = []
         self._pending_plugins = plugins if defer_content else None
         if not defer_content:
@@ -96,6 +107,10 @@ class SettingsPage(ScrollPage):
                 tr("settings.theme_color.title"),
                 tr("settings.theme_color.content"),
             ),
+        )
+        if self._supports_game_follow:
+            self._add_game_follow(section)
+        section.addCards(
             ConfigSwitchCard(
                 self._config.only_when_game_foreground,
                 FluentIcon.GAME,
@@ -114,6 +129,47 @@ class SettingsPage(ScrollPage):
             ),
         )
         self.addWidget(section)
+
+    def _add_game_follow(self, section: SettingSection) -> None:
+        from nightreign_overlay.platforms.windows_game_follow import LogonTask
+
+        try:
+            task = LogonTask()
+            enabled = task.enabled()
+        except Exception:
+            log.exception("Cannot read game watcher task")
+            task, enabled = None, False
+        self._logon = LogonSettings("logon", {"follow_game": enabled}, lambda *_: None)
+        item = self._logon.follow_game
+        card = ConfigSwitchCard(
+            item,
+            FluentIcon.SYNC,
+            tr("settings.follow_game.title"),
+            tr("settings.follow_game.content" if task else "settings.follow_game.failed"),
+        )
+        section.addCards(card)
+        if task is None:
+            card.setEnabled(False)
+            return
+
+        def apply(value: bool) -> None:
+            try:
+                task.configure(value)
+            except Exception:
+                log.exception("Cannot change game watcher task")
+                item.valueChanged.disconnect(apply)
+                item.set(not value)
+                item.valueChanged.connect(apply)
+                InfoBar.error(
+                    tr("settings.follow_game.title"),
+                    tr("settings.follow_game.failed"),
+                    duration=6000,
+                    parent=self.window(),
+                )
+            else:
+                self.gameFollowChanged.emit(value)
+
+        item.valueChanged.connect(apply)
 
     def _init_plugin_settings(self, plugins: PluginManager) -> None:
         """Embed general-scope plugin settings without creating extra navigation pages."""
@@ -244,6 +300,8 @@ class SettingsPage(ScrollPage):
         )
 
     def _reset_settings(self) -> None:
+        if self._logon is not None:
+            self._logon.reset_all()
         for name, item in self._config.items().items():
             # Internal bookkeeping, not settings shown on this page.
             if name not in {"main_window_geometry", "tray_hint_shown"}:

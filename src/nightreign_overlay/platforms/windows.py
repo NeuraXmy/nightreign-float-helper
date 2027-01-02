@@ -44,6 +44,7 @@ class WindowsBackend(PlatformBackend):
     name = "windows"
     supports_foreground_detection = True
     supports_transparent_overlay = True
+    supports_game_follow = True
     supports_cpu_scheduling = True
     supports_nonactivating_mouse = True
 

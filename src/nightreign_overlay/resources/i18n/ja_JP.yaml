@@ -89,6 +89,10 @@ settings:
     auto: システムに従う
   theme_color:
     title: アクセントカラー
+  follow_game:
+    title: ゲームに合わせて起動・終了
+    content: Windows ログイン時に監視を開始します。手動起動時は自動終了しません
+    failed: タスク スケジューラと管理者権限を確認してください
   overlay_mode:
     title: オーバーレイ表示方式
     content: 透明オーバーレイの表示に問題がある場合は通常ウィンドウに切り替えてください

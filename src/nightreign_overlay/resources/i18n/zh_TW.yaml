@@ -93,6 +93,10 @@ settings:
     auto: 跟隨系統
   theme_color:
     title: 主題色
+  follow_game:
+    title: 跟隨遊戲啟動和退出
+    content: 登入 Windows 時啟動監聽，手動啟動的助手不會自動退出
+    failed: 無法存取或變更監聽排程工作，請檢查工作排程器和系統管理員權限
   overlay_mode:
     title: 懸浮窗顯示方式
     content: 透明懸浮窗顯示異常時，可切換為一般視窗

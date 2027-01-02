@@ -70,6 +70,10 @@ continue to apply to those components.
   are in `third-party/THIRD-PARTY-NOTICES.txt`. Their complete MIT licenses are
   in `third-party/licenses/`, including `SteamP2PInfo-LICENSE.txt`.
 
+## Windows Task Scheduler
+
+- The game watcher uses comtypes under the MIT License. See `comtypes-LICENSE.txt`.
+
 ## Boss name readings
 
 - pypinyin is used under the MIT License. See `pypinyin-LICENSE.txt`.
