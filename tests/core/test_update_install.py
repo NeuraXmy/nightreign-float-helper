@@ -61,6 +61,32 @@ def stage(r):
     files.preflight(r.root, r.old, r.new, r.data)
 
 
+def test_prepare_launches_backup_from_user_data(runtime, monkeypatch):
+    r = runtime
+    r.data.mkdir()
+    monkeypatch.setattr(update_install, "user_data_dir", lambda: r.data)
+    monkeypatch.setattr(update_install, "sys", SimpleNamespace(executable=str(r.root / files.EXE), argv=[]))
+    monkeypatch.setattr(update_install, "supported", lambda: True)
+    name = f"{APP_ID}-v99.0.0-windows-x64.zip"
+    url = f"https://github.com/{GITHUB_REPO}/releases/download/v99.0.0/{name}"
+    release = updates.Release("v99.0.0", "", "github", url, name)
+    cancellation = updates.DownloadCancellation()
+    cancellation.checksum = r.checksum
+
+    def launch(args, *, cwd, env):
+        assert cwd.parent.parent == r.data.resolve() / "backups"
+        assert args == [str(cwd / files.EXE), "--install-update"]
+        assert env[update_install.DATA_DIR_ENV] == str(r.data.resolve())
+        files.verify(cwd, r.old)
+        assert not (cwd / r.user.relative_to(r.root)).exists()
+        (cwd.parent / "ready").touch()
+        return Mock()
+
+    monkeypatch.setattr(update_install.subprocess, "Popen", launch)
+    pending = update_install.prepare(release, r.archive, cancellation, "failed")
+    assert pending.work.parent == r.data.resolve() / "backups"
+
+
 def test_transaction_keeps_user_files_and_standalone_backup(runtime):
     r = runtime
     stage(r)

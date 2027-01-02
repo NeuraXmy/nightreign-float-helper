@@ -8,13 +8,14 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from contextlib import suppress
 from ctypes import wintypes as wt
 from pathlib import Path
 from uuid import uuid4
 
-from nightreign_overlay.core.paths import log_dir
+from nightreign_overlay.core.paths import log_dir, user_data_dir
 from nightreign_overlay.core.update_files import (
     EXE,
     RollbackError,
@@ -116,9 +117,12 @@ def install() -> int:
     previous = Path(sys.executable).parent
     work = previous.parent
     root = Path(job["root"])
+    data = user_data_dir().resolve()
     if (
         previous.name != "previous"
-        or root.parent != work.parent
+        or Path(job["data"]) != data
+        or work.parent != data / "backups"
+        or work.resolve() != work
         or job["pid"] != os.getppid()
         or root == work
         or not work.name.startswith(f"{APP_ID}-backup-{APP_VERSION}-")
@@ -133,14 +137,17 @@ def install() -> int:
     stopped = False
     failure = None
     new = {}
+    scratch = None
     try:
         if not _parent_matches(parent, root):
             raise ValueError("Unexpected installer parent")
         old = inventory(previous)
+        # Stage and roll back on the installation volume even when AppData is on another drive.
+        scratch = Path(tempfile.mkdtemp(prefix=".update-", dir=root))
         try:
             new = extract(
                 Path(job["archive"]),
-                work / "stage",
+                scratch / "stage",
                 job["tag"],
                 job["checksum"],
                 base=old if job["patch"] else None,
@@ -149,7 +156,7 @@ def install() -> int:
             if job["patch"]:
                 (work / "patch-invalid").touch(exist_ok=False)
             raise
-        preflight(root, old, new, Path(job["data"]))
+        preflight(root, old, new, data)
         if (work / "cancel").exists():
             return 0
         guard = _event(UPDATE_EVENT)
@@ -164,10 +171,9 @@ def install() -> int:
         if not _wait_commit(work, parent):
             return 0
         stopped = True
-        replace_runtime(root, work, old, new, lambda: _restart(root, job["args"], job["tag"]))
+        replace_runtime(root, scratch, old, new, lambda: _restart(root, job["args"], job["tag"]))
         with suppress(OSError):
             (work / "complete").touch(exist_ok=False)
-        discard_generated(work / "moved", old)
     except Exception as exc:
         failure = exc
         _record(work, exc)
@@ -190,8 +196,11 @@ def install() -> int:
                     task.Run(None)
             except Exception as exc:
                 _record(work, exc)
-        if new and not isinstance(failure, RollbackError):
-            discard_generated(work / "stage", new)
+        if scratch and not isinstance(failure, RollbackError):
+            discard_generated(scratch / "stage", new)
+            discard_generated(scratch / "moved", old)
+            with suppress(OSError):
+                scratch.rmdir()
     if failure and (work / "commit").exists():
         ctypes.windll.user32.MessageBoxW(None, f"{job['failure']}\n{previous}\n\n{failure}", APP_NAME, 0x10)
     return int(failure is not None)

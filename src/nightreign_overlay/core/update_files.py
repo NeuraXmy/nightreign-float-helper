@@ -255,11 +255,12 @@ def discard_generated(directory: Path, files: dict[str, str]) -> None:
     for name, expected in files.items():
         with suppress(OSError, ValueError):
             path = checked_path(directory, name)
-            if digest(path) == expected:
+            if path.exists() and digest(path) == expected:
                 path.unlink()
-                parent = path.parent
-                while parent != directory:
-                    parent.rmdir()
-                    parent = parent.parent
+            # Successfully moved files leave empty directories in the staging area.
+            parent = path.parent
+            while parent != directory:
+                parent.rmdir()
+                parent = parent.parent
     with suppress(OSError):
         directory.rmdir()

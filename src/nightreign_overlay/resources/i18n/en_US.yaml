@@ -261,7 +261,7 @@ updates:
   patch: Patch ({source})
   full: Full ZIP ({source})
   fallback: Patch unavailable. Selecting a mirror for the full ZIP…
-  auto_install_hint: The app will back up, install and restart. Backups are next to the app folder. Your files and settings are preserved.
+  auto_install_hint: The app will back up, install and restart. Backups are saved in the backups folder under your user data directory. Your files and settings are preserved.
   preparing: Backing up, unpacking and verifying the update…
   install_blocked: Installation stopped. Your current app is still running. ZIP saved to {path}
   install_failed: Update failed. If the app does not restart, launch the previous version from this backup folder.

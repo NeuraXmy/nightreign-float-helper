@@ -14,11 +14,11 @@ from PyQt6.QtGui import QDesktopServices, QTextDocument
 from PyQt6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QProgressBar, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
+    FluentIcon,
     InfoBar,
     PrimaryPushButton,
     PushButton,
     SubtitleLabel,
-    TransparentPushButton,
     isDarkTheme,
     qconfig,
 )
@@ -64,6 +64,8 @@ class ReleaseDialog(QDialog):
         self.setWindowTitle(tr("updates.available" if update else "updates.changelog"))
         self.resize(700, 560)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(12)
         layout.addWidget(SubtitleLabel(self.windowTitle(), self))
         self.browser = browser = MarkdownTextBrowser(self)
         browser.setOpenExternalLinks(True)
@@ -94,22 +96,24 @@ class ReleaseDialog(QDialog):
         layout.addWidget(hint)
         self.patch = update_download.find_patch(releases[0]) if self.auto_install else None
         links = QHBoxLayout()
+        links.setSpacing(10)
         if self.auto_install:
-            self.fullButton = TransparentPushButton(tr("updates.full_button"), self)
+            self.fullButton = PushButton(FluentIcon.DOWNLOAD, tr("updates.full_button"), self)
             self.fullButton.clicked.connect(lambda: self.fullRequested.emit(releases[0]))
-            links.addWidget(self.fullButton)
+            links.addWidget(self.fullButton, 1)
         github = f"{REPO_URL}/releases"
         if update:
             github += f"/tag/{releases[0].tag}"
-        self.githubButton = TransparentPushButton(tr("updates.github"), self)
-        self.cnbButton = TransparentPushButton(tr("updates.cnb"), self)
+        self.githubButton = PushButton(FluentIcon.GITHUB, tr("updates.github"), self)
+        self.cnbButton = PushButton(FluentIcon.LINK, tr("updates.cnb"), self)
         self.githubButton.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(github)))
         self.cnbButton.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl(f"https://cnb.cool/{CNB_REPO}/-/releases"))
         )
-        links.addWidget(self.githubButton)
-        links.addWidget(self.cnbButton)
-        links.addStretch()
+        links.addWidget(self.githubButton, 1)
+        links.addWidget(self.cnbButton, 1)
+        for index in range(links.count()):
+            links.itemAt(index).widget().setMinimumHeight(36)
         layout.addLayout(links)
         self.progressLabel = BodyLabel(self)
         self.progressLabel.setWordWrap(True)
@@ -126,15 +130,19 @@ class ReleaseDialog(QDialog):
                 if self.auto_install
                 else tr("updates.full_button")
             )
-            self.downloadButton = PrimaryPushButton(label, self)
+            icon = FluentIcon.UPDATE if self.auto_install else FluentIcon.DOWNLOAD
+            self.downloadButton = PrimaryPushButton(icon, label, self)
+            self.downloadButton.setMinimumSize(186, 42)
             self.downloadButton.setEnabled(bool(release.download_url))
             self.downloadButton.clicked.connect(lambda: self.downloadRequested.emit(release))
             buttons.addWidget(self.downloadButton)
-            self.skipButton = PushButton(tr("updates.skip"), self)
+            self.skipButton = PushButton(FluentIcon.RIGHT_ARROW, tr("updates.skip"), self)
+            self.skipButton.setMinimumSize(130, 38)
             self.skipButton.clicked.connect(lambda: self.skipRequested.emit(release))
             buttons.addWidget(self.skipButton)
         buttons.addStretch()
-        close = PushButton(tr("updates.close"), self)
+        close = PushButton(FluentIcon.CLOSE, tr("updates.close"), self)
+        close.setMinimumSize(100, 38)
         close.clicked.connect(self.close)
         buttons.addWidget(close)
         layout.addLayout(buttons)

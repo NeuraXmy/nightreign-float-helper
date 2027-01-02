@@ -266,7 +266,7 @@ updates:
   patch: 增量包（{source}）
   full: 完整包（{source}）
   fallback: 增量更新不可用，正在为完整包选择下载源…
-  auto_install_hint: 下载后将自动备份、安装并重启。备份保存在程序目录旁，个人文件和设置会保留。
+  auto_install_hint: 下载后自动安装并重启，保留个人文件和设置。旧版备份位于用户数据目录的 backups 文件夹。
   preparing: 正在备份、解压并校验更新，请稍候。
   install_blocked: 未能自动安装。原程序仍在运行，更新包保存在 {path}
   install_failed: 更新失败。若助手无法启动，请从以下备份目录启动旧版。

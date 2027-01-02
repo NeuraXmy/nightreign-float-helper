@@ -385,6 +385,9 @@ def test_incremental_primary_action_and_full_save_only(qapp, monkeypatch, tmp_pa
         assert isinstance(dialog.downloadButton, updates.PrimaryPushButton)
         assert dialog.downloadButton.text() == "增量更新"
         assert dialog.fullButton.text() == "下载完整包"
+        for button in (dialog.fullButton, dialog.githubButton, dialog.cnbButton):
+            assert not button.icon().isNull()
+            assert button.minimumHeight() < dialog.downloadButton.minimumHeight()
         dialog.githubButton.click()
         dialog.cnbButton.click()
         assert urls == ["github.com", "cnb.cool"]

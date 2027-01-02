@@ -12,7 +12,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
-from nightreign_overlay.core.paths import user_data_dir
+from nightreign_overlay.core.paths import DATA_DIR_ENV, user_data_dir
 from nightreign_overlay.core.update_download import canonical
 from nightreign_overlay.core.update_files import EXE, MANIFEST, backup
 from nightreign_overlay.core.updates import DownloadCancellation, Release, is_newer
@@ -61,14 +61,19 @@ def prepare(
     if not supported() or not official(release) or not cancellation.checksum:
         raise ValueError("Not an official Windows update")
     root = Path(sys.executable).parent
-    work = Path(tempfile.mkdtemp(prefix=f"{APP_ID}-backup-{APP_VERSION}-", dir=root.parent))
+    data = user_data_dir().resolve()
+    backups = data / "backups"
+    backups.mkdir(exist_ok=True)
+    if backups.resolve() != backups:
+        raise ValueError("Unexpected backup directory")
+    work = Path(tempfile.mkdtemp(prefix=f"{APP_ID}-backup-{APP_VERSION}-", dir=backups))
     previous = work / "previous"
     backup(root, previous, cancellation.check)
     cancellation.check()
     job = dict(
         root=str(root),
         pid=os.getpid(),
-        data=str(user_data_dir().resolve()),
+        data=str(data),
         tag=release.tag,
         archive=str(archive.absolute()),
         checksum=cancellation.checksum,
@@ -79,7 +84,12 @@ def prepare(
     process = subprocess.Popen(
         [str(previous / EXE), "--install-update"],
         cwd=previous,
-        env={**os.environ, JOB_ENV: json.dumps(job), "PYINSTALLER_RESET_ENVIRONMENT": "1"},
+        env={
+            **os.environ,
+            DATA_DIR_ENV: str(data),
+            JOB_ENV: json.dumps(job),
+            "PYINSTALLER_RESET_ENVIRONMENT": "1",
+        },
     )
     pending = PendingInstall(work, archive, process)
     try:
